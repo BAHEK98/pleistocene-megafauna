@@ -1,0 +1,6 @@
+<!doctype html><script type="importmap">{"imports":{"three":"../vendor/three/three.module.min.js"}}</script><style>body{margin:0}#v{width:100vw;height:100vh}</style><div id=v></div>
+<script type=module>import * as THREE from 'three';import{Viewer}from'../js/viewer.js';
+const q=new URLSearchParams(location.search);window.go=async(id,o={})=>{const t=!!o.side;const v=window.v=new Viewer(document.getElementById('v'),{transparent:t,controls:false});await v.show(id);
+if(o.scan)await v.setScan(o.scan,true);if(o.human)await v.setHuman(true);
+if(t){const b=v.box,p=o.pad||.15;const w=b.max.x-b.min.x+2*p,h=b.max.y+p;v.cam=new THREE.OrthographicCamera(-w/2,w/2,h,-.03,.1,60);v.cam.position.set(0,0,30);v.floor=null}else if(o.head){const e=v.main.userData.eye;const c=new THREE.Vector3(e[0]+v.main.position.x,e[1],0);const d=v.S*(o.head===true?.75:o.head);v.cam.position.set(c.x+d*.75,c.y+d*.08,d*.95);v.cam.lookAt(c)}
+else v.frame(o.az??.62,o.el??.13);if(o.light)v.setLight(o.light);v.render();return{w:v.box.max.x-v.box.min.x,h:v.box.max.y,x0:v.box.min.x}};window.ready=1</script>
