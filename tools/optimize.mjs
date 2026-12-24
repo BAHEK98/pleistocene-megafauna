@@ -8,6 +8,6 @@ const [src, dst] = process.argv.slice(2);
 for (const f of fs.readdirSync(src).filter(f => f.endsWith('.glb'))) {
   const d = await io.read(path.join(src, f)); const tr = [dedup(), prune({ keepAttributes: true }), weld()];
   if (d.getRoot().listTextures().length) tr.push(textureCompress({ encoder: sharp, targetFormat: 'webp', resize: [2048, 2048], quality: 82 }));
-  tr.push(meshopt({ encoder: MeshoptEncoder, level: 'medium', quantizeGeneric: 10, quantizePosition: 14 }));
+  tr.push(meshopt({ encoder: MeshoptEncoder, level: 'medium', quantizeGeneric: 12, quantizePosition: 14 }));
   await d.transform(...tr); await io.write(path.join(dst, f), d); console.log(f, (fs.statSync(path.join(dst, f)).size / 1024 | 0) + 'K');
 }

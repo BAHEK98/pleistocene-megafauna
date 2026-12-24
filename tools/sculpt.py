@@ -66,6 +66,7 @@ class Prim:
         T = np.gradient(S[:, :3], axis=0); T /= np.linalg.norm(T, axis=1)[:, None] + 1e-9
         r = np.array(ref, float); B = r - (T @ r)[:, None] * T; B /= np.linalg.norm(B, axis=1)[:, None] + 1e-9
         s.S = np.hstack([S, np.cross(B, T), B]); s.T = T
+        s.C = P[:, :3].copy(); s.n = n if len(P) > 2 else 1
         s.name, s.k, s.col, s.fur, s.sub = name, k, col, fur, sub
 
 class Model:

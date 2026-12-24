@@ -32,8 +32,11 @@ class Animal(Model):
         ins = np.where(D < 0)[0]; c = Q[ins.max() if len(ins) else 0]-out*r*.28
         for sg in (1, -1):
             C = np.array([c[0], c[1], c[2]*sg]); o = out*[1, 1, sg]
-            V, F, X = sphere(C, r, 22); d = X@o
-            col_ = np.where((d > .9)[:, None], hexc('#050404'), np.where((d > .62)[:, None], hexc(iris), hexc('#1c1310')))
+            V, F, X = sphere(C, r, 56); d = X@o; f0 = np.cross([0, 1, 0], o); f0 /= np.linalg.norm(f0); eu, ev = X@f0, X@np.cross(o, f0)
+            rad = np.where(d > 0, np.hypot(eu, ev), 2.); th = np.arctan2(ev, eu); fib = .8+.28*np.sin(th*23+3*np.sin(th*7))*np.sin(th*41); I = hexc(iris)
+            pup = np.hypot(eu/.24, ev/.24) if pupil == 'round' else np.maximum(abs(eu)/.36, abs(ev)/.14)
+            ic = I[None]*fib[:, None]*(1.5-1.1*ss(.3, .6, rad))[:, None]; sc = hexc('#33231b')[None]*(1+.8*ss(.75, 1, rad))[:, None]
+            col_ = ic+(sc-ic)*ss(.6, .68, rad)[:, None]; col_ = hexc('#030303')+(col_-hexc('#030303'))*ss(.92, 1.08, pup)[:, None]
             s.eyes.append((V, F, col_))
             f = np.cross([0, 1, 0], o); f /= np.linalg.norm(f); up = np.cross(o, f); f = f*sg
             for u_, w_ in ((1, .5), (-1, .42)):
@@ -51,7 +54,7 @@ class Animal(Model):
     def legs(s, name, P, swing, k, col=None, fur=None, tail=None, **kw):
         """Нога с анатомией для обеих сторон и своим махом; tail(side, fn) достраивает ступню."""
         top = P[0][1]
-        for sg, w in ((1, swing[0]), (-1, swing[1])):
+        for sg, w in ((1, 0), (-1, 0)):  # лепим в нейтральной стойке, шаг добавляет скелет
             def T(Q, w=w, sg=sg): return [(p[0]+w*(1-p[1]/top), p[1], p[2]*sg, *p[3:]) for p in Q]
             s.one(name, T(P), k=k, col=col, fur=fur, **kw)
             if tail: tail(T)
