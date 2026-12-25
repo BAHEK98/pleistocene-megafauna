@@ -58,12 +58,16 @@ def build(a, V, F):
         for k in range(len(js)-1, -1, -1):
             s = ss(js[k]-.3, js[k]+.3, u) if k else 1.; W[:, ids[k]] += w*rest*s; rest = rest*(1-s)
     W /= W.sum(1)[:, None]; A = adj(F, len(V))
-    for _ in range(14): W = .4*W+.6*(A@W)
+    for _ in range(26): W = .4*W+.6*(A@W)
     rig['biped'] = not any(l['front'] for l in rig['legs']); rig['bones'] = B; rig['hip'] = round(float(hip[1]), 3); rig['H'] = round(H, 3)
     return rig, W
 
 def top4(W):
     J = np.argsort(-W, 1)[:, :4]; w = np.take_along_axis(W, J, 1); w /= w.sum(1)[:, None]; return J, w
-def rigid(V, W, piece):
+def rigid(V, W, piece, rig=None):
     """Рог, коготь, глаз — жёсткая деталь: берёт веса ближайшей кожи у основания."""
-    m = min(14, len(piece)); i = cKDTree(V).query(piece[:m])[1]; w = W[i].mean(0); return np.repeat(w[None], len(piece), 0)
+    m = min(14, len(piece)); i = cKDTree(V).query(piece[:m])[1]; w = W[i].mean(0)
+    if rig:                                                      # рога, бивни, зубы и глаза сидят на черепе, даже если рядом ухо или хобот
+        h = [rig['head'], *rig.get('ears', []), *rig.get('trunk', []), *rig['neck'][-1:]]
+        if w[h].sum() > .5: w = np.eye(W.shape[1])[rig['head']]
+    return np.repeat(w[None], len(piece), 0)

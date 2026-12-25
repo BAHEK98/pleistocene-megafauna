@@ -6,11 +6,14 @@ import { RoomEnvironment } from '../vendor/three/environments/RoomEnvironment.js
 import { makeSkeleton, Motion } from './motion.js';
 import { MeshoptDecoder } from '../vendor/three/libs/meshopt_decoder.module.js';
 
+// Телефон: облегчённые модели и дешёвое освещение меха. ?lite=1 / ?lite=0 — проверить вручную
+export const LITE = (q => q ? q === '1' : matchMedia('(pointer:coarse)').matches && Math.min(screen.width, screen.height) < 700)(new URLSearchParams(location.search).get('lite'));
 const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
 const cache = new Map();
 export const loadModel = id => {
   if (!cache.has(id)) cache.set(id, loader.loadAsync(new URL(`../models/${id}.glb`, import.meta.url).href).catch(e => { cache.delete(id); throw e; }));
-  return cache.get(id);
+  const g = cache.get(id); cache.delete(id); cache.set(id, g); if (cache.size > 3) cache.delete(cache.keys().next().value);   // телефону нельзя держать в памяти все 16 моделей
+  return g;
 };
 
 const NOISE = /* glsl */`
@@ -35,7 +38,7 @@ function skinMaterial(src, scale, kind) {
       .replace('#include <color_fragment>', `#include <color_fragment>\n float bh=bump(vO); diffuseColor.rgb*=${flat ? '.86+.2*bh' : '.78+.34*bh'};`)
       .replace('#include <normal_fragment_maps>', flat ? '#include <normal_fragment_maps>' : `#include <normal_fragment_maps>
         { vec3 px=dFdx(-vViewPosition), py=dFdy(-vViewPosition); vec3 r1=cross(py,normal), r2=cross(normal,px); float det=dot(px,r1);
-          float k=${'.5'}/uS; vec3 g=sign(det)*(dFdx(bh)*r1+dFdy(bh)*r2)*k; normal=normalize(abs(det)*normal-g); }`);
+          float k=${'.5'}/uS; float bx=bump(vO+dFdx(vO))-bh, by=bump(vO+dFdy(vO))-bh; vec3 g=sign(det)*(bx*r1+by*r2)*k; normal=normalize(abs(det)*normal-g); }`);
   };
   return m;
 }
@@ -59,19 +62,24 @@ const SHEEN = /* glsl */`#include <lights_fragment_end>
     float rim=pow(1.-abs(dot(normal,V)),3.)*max(0.,dot(-V,Ld)*.5+.5); reflectedLight.directDiffuse+=diffuseColor.rgb*directionalLights[0].color*rim*.35*vH; }
   #endif`;
 
-function furMaterial(L, cell) {
-  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .85, metalness: 0, envMapIntensity: .75 });
+// Lambert не знает бликов и карты окружения: блик прибавляем к рассеянному свету, а окружение заменяем мягким светом сверху
+const SHEEN_LITE = SHEEN.replaceAll('directSpecular', 'directDiffuse') + `\n reflectedLight.indirectDiffuse+=diffuseColor.rgb*uAmb*(.78+.22*normal.y);`;
+const amb = { value: .1 };
+const hairMaterial = (lite, o) => lite ? new THREE.MeshLambertMaterial({ vertexColors: true, side: o.side ?? THREE.FrontSide }) : new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0, envMapIntensity: .75, ...o });
+
+function furMaterial(L, cell, lite) {
+  const m = hairMaterial(lite, { roughness: .85 }); m.customProgramCacheKey = () => 'fur' + lite;
   m.onBeforeCompile = s => {
-    Object.assign(s.uniforms, { uL: { value: L }, uC: { value: cell } });
+    Object.assign(s.uniforms, { uL: { value: L }, uC: { value: cell }, uAmb: amb });
     s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>
       attribute vec4 _fur; attribute float aShell; uniform float uL; varying vec3 vR,vNo,vT; varying float vH,vLen;${HAIR}`)
       .replace('#include <begin_vertex>', `vec3 nn=normalize(normal), d; vR=position; vH=aShell; vLen=_fur.w; vNo=nn;
         vec3 transformed=position+hairOff(position,nn,_fur,uL,aShell,d); vT=mix(nn,d,.35+.6*aShell); ${SKIN_T}`);
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
-      uniform float uC,uL; varying vec3 vR,vNo,vT; varying float vH,vLen;${NOISE}`)
+      uniform float uC,uL,uAmb; varying vec3 vR,vNo,vT; varying float vH,vLen;${NOISE}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         if(vLen<.03) discard;
-        vec3 q=vR/uC; vec3 ce=floor(q); vec3 f=fract(q)-.5; vec3 n0=normalize(vNo); f-=n0*dot(f,n0);
+        float cz=uC*(vLen<.36?.55:1.); vec3 q=vR/cz; vec3 ce=floor(q); vec3 f=fract(q)-.5; vec3 n0=normalize(vNo); f-=n0*dot(f,n0);
         float hr=h31(ce+11.); float hh=.45+.55*hr; float t=vH/hh;
         float r=.66*(1.-t*t*.7); float w=max(length(fwidth(q))*.6,.04);
         float a=(1.-smoothstep(r-w,r+w,length(f)))*step(vH,hh);
@@ -83,16 +91,16 @@ function furMaterial(L, cell) {
         diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(1.12,1.02,.86),step(.8,hr)*.6);`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         normal=normalize(normal+(vec3(h31(ce+3.),h31(ce+5.),h31(ce+7.))-.5)*.5*mix(.35,1.,sh));`)
-      .replace('#include <lights_fragment_end>', SHEEN);
+      .replace('#include <lights_fragment_end>', lite ? SHEEN_LITE : SHEEN);
   };
   return m;
 }
 
 // Отдельные пряди остевого волоса: ленты, растущие из той же кожи. Дают живой, рваный силуэт.
-function strands(geo, L, count, S) {
+function strands(geo, L, count, S, lite) {
   const P = geo.attributes.position, N = geo.attributes.normal, X = geo.attributes._fur, C = geo.attributes.color, I = geo.index, J = geo.attributes.skinIndex, W = geo.attributes.skinWeight;
   const n = I.count / 3, acc = new Float32Array(n), A = new THREE.Vector3(), B = new THREE.Vector3(), D = new THREE.Vector3(), SEG = 6; let sum = 0, seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  for (let i = 0; i < n; i++) { const a = I.getX(i * 3), b = I.getX(i * 3 + 1), c = I.getX(i * 3 + 2); A.fromBufferAttribute(P, a); B.fromBufferAttribute(P, b).sub(A); D.fromBufferAttribute(P, c).sub(A); const l = X.getW(a); sum += B.cross(D).length() * (l < .06 ? 0 : .35 + l); acc[i] = sum; }
+  for (let i = 0; i < n; i++) { const a = I.getX(i * 3), b = I.getX(i * 3 + 1), c = I.getX(i * 3 + 2); A.fromBufferAttribute(P, a); B.fromBufferAttribute(P, b).sub(A); D.fromBufferAttribute(P, c).sub(A); const l = X.getW(a); sum += B.cross(D).length() * (l < .36 ? 0 : .35 + l); acc[i] = sum; }
   const V = SEG * 2, o = { position: 3, normal: 3, _fur: 4, color: 3, skinIndex: 4, skinWeight: 4, aS: 3 }, buf = {}; for (const k in o) buf[k] = new (k === 'skinIndex' ? Uint8Array : Float32Array)(count * V * o[k]); const idx = new Uint32Array(count * (SEG - 1) * 6); let q = 0;
   for (let s = 0; s < count; s++) {
     const r = rnd() * sum; let lo = 0, hi = n - 1; while (lo < hi) { const m = lo + hi >> 1; acc[m] < r ? lo = m + 1 : hi = m; }
@@ -102,19 +110,20 @@ function strands(geo, L, count, S) {
     for (let g = 0; g < SEG - 1; g++) { const a = s * V + g * 2; idx.set([a, a + 1, a + 2, a + 1, a + 3, a + 2], q); q += 6; }
   }
   const G = new THREE.BufferGeometry(); for (const k in o) G.setAttribute(k, new THREE.BufferAttribute(buf[k], o[k])); G.setIndex(new THREE.BufferAttribute(idx, 1));
-  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .8, side: THREE.DoubleSide, envMapIntensity: .75 });
+  const free = function () { this.array = null; }; for (const k in G.attributes) G.attributes[k].onUpload(free);              // после загрузки в видеопамять копия не нужна
+  const m = hairMaterial(lite, { roughness: .8, side: THREE.DoubleSide });
   m.onBeforeCompile = s => {
-    Object.assign(s.uniforms, { uL: { value: L }, uW: { value: Math.max(L * .016, S * .00042) } });
+    Object.assign(s.uniforms, { uAmb: amb, uL: { value: L }, uW: { value: Math.max(L * .016, S * .00042) } });
     s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\nattribute vec4 _fur; attribute vec3 aS; uniform float uL,uW; varying vec3 vT; varying float vH,hR;${HAIR}`)
       .replace('#include <begin_vertex>', `vec3 nn=normalize(normal), d, e2; float hs=aS.x*(1.02+.32*aS.z); vec3 transformed=position+hairOff(position,nn,_fur,uL,hs,d);
         vec3 nx=position+hairOff(position,nn,_fur,uL,hs+.06,e2); vT=normalize(nx-transformed+1e-6); float sw=(aS.z-.5)*aS.x*aS.x*.3; transformed+=cross(nn,d)*sw*_fur.w*uL; vH=min(1.,.25+aS.x); hR=aS.z; ${SKIN_T}`)
       .replace('#include <project_vertex>', `vec4 mvPosition=modelViewMatrix*vec4(transformed,1.); { vec3 sd=normalize(cross(vT,mvPosition.xyz)); mvPosition.xyz+=sd*aS.y*max(uW,-mvPosition.z*.00028)*(1.-aS.x*.88); } gl_Position=projectionMatrix*mvPosition;`);
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vT; varying float vH,hR;${NOISE}`)
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nuniform float uAmb; varying vec3 vT; varying float vH,hR;${NOISE}`)
       .replace('#include <color_fragment>', `#include <color_fragment>\n float hr=hR; diffuseColor.rgb*=mix(.4,1.1,vH)*(.68+.55*hr); if(hr>.82) diffuseColor.rgb*=vec3(1.25,1.12,.92);`)
       .replace('#include <normal_fragment_begin>', `vec3 normal=normalize(vNormal); vec3 nonPerturbedNormal=normal; float faceDirection=1.;`)
-      .replace('#include <lights_fragment_end>', SHEEN);
+      .replace('#include <lights_fragment_end>', lite ? SHEEN_LITE : SHEEN);
   };
-  m.customProgramCacheKey = () => 'strands'; return [G, m];
+  m.customProgramCacheKey = () => 'strands' + lite; return [G, m];
 }
 
 // Квантованная геометрия из GLB -> метры во float32, плюс веса скелета
@@ -135,25 +144,31 @@ const GAIT = {
   megatherium: { stride: .16, lift: .07, fold: .4, duty: .68, bob: .01, nod: .03, tail: .35, pace: .7 }, doedicurus: { stride: .24, lift: .09, fold: .5, duty: .7, bob: .008, tail: .3, pace: .9 }, diprotodon: { stride: .23, lift: .07, fold: .45, duty: .68, tail: .4 }, procoptodon: { flat: 1, stride: .2, lift: .07, fold: .45, duty: .62, bob: .014, nod: .05, tail: .35, pace: .95 },
 };
 
-export async function makeAnimal(id, { fur = true, shells = 26, hairs = 16000 } = {}) {
-  const g = await loadModel(id), root = new THREE.Group(); root.name = id;
+export async function makeAnimal(id, { fur = true, shells = 26, hairs = 16000, lite = false } = {}) {
+  const g = await loadModel(lite && id !== 'human' ? 'lod/' + id : id), root = new THREE.Group(); root.name = id;
   const ex = { ...g.scene.userData, ...g.userData }, size = ex.size || [2, 2, 1], S = Math.max(...size), L = ex.furLength; g.scene.updateMatrixWorld(true);
   const sk = ex.rig && makeSkeleton(ex.rig); if (sk) root.add(sk.bones[0]);
-  const add = (geo, mat, name) => { const m = sk ? new THREE.SkinnedMesh(geo, mat) : new THREE.Mesh(geo, mat); m.name = name; m.frustumCulled = false; root.add(m); if (sk) m.bind(sk, new THREE.Matrix4()); return m; };
+  const add = (geo, mat, name) => { const m = sk ? new THREE.SkinnedMesh(geo, mat) : new THREE.Mesh(geo, mat); m.name = name; m.frustumCulled = false; m.boundingSphere = new THREE.Sphere(new THREE.Vector3(), S * 2); root.add(m); if (sk) m.bind(sk, new THREE.Matrix4()); return m; };
   const src = []; g.scene.traverse(o => o.isMesh && src.push(o));
   for (const o of src) {
     const part = /hard/.test(o.name) ? 'hard' : /eyes/.test(o.name) ? 'eyes' : id === 'human' ? 'plain' : 'body', geo = unpack(o);
     const m = add(geo, skinMaterial(o.material, part === 'hard' ? 40 / S : 62 / Math.sqrt(S) * .9, part), part); m.castShadow = true; m.receiveShadow = part === 'body';
     if (part === 'body' && L && geo.attributes._fur) {
-      const N = L > .2 ? Math.round(shells * 1.4) : shells, ig = new THREE.InstancedBufferGeometry(); ig.index = geo.index; for (const k in geo.attributes) ig.setAttribute(k, geo.attributes[k]);
+      const N = L > .2 ? Math.round(shells * 1.4) : shells, ig = new THREE.InstancedBufferGeometry(); ig.index = furry(geo); for (const k in geo.attributes) ig.setAttribute(k, geo.attributes[k]);
       ig.setAttribute('aShell', new THREE.InstancedBufferAttribute(new Float32Array(N), 1)); ig.boundingSphere = geo.boundingSphere; setShells(ig, N);
-      const f = add(ig, furMaterial(L, THREE.MathUtils.clamp(L * .085, S * .0011, S * .0032)), 'fur'); f.receiveShadow = true; f.visible = fur;
-      if (hairs && L > .028) { const [hg, hm] = strands(geo, L, Math.round(hairs * (L > .1 ? 1.7 : 1)), S); const h = add(hg, hm, 'hair'); h.receiveShadow = true; h.visible = fur; }
+      const f = add(ig, furMaterial(L, THREE.MathUtils.clamp(L * .085, S * .0011, S * .0032) * (lite ? 1.25 : 1), lite), 'fur'); f.receiveShadow = true; f.renderOrder = -1; f.visible = fur;
+      if (hairs && L > .028) { const [hg, hm] = strands(geo, L, Math.round(hairs * (L > .1 ? 1.7 : 1)), S, lite); const h = add(hg, hm, 'hair'); h.receiveShadow = true; h.renderOrder = -2; h.visible = fur; }
     }
   }
-  root.userData = { size, eye: ex.eye, furLength: L, motion: sk && new Motion(ex.rig, sk, GAIT[id]) }; return root;
+  root.userData = { size, eye: ex.eye, hk: ex.hk || .3, furLength: L, motion: sk && new Motion(ex.rig, sk, GAIT[id]) }; return root;
 }
-function setShells(g, n) { const a = g.attributes.aShell; for (let i = 0; i < n; i++) a.array[i] = (i + 1) / n; a.needsUpdate = true; g.instanceCount = n; }
+// голую кожу (панцирь, нос, подошвы) не рисуем в каждом слое меха
+function furry(geo) {
+  const I = geo.index.array, X = geo.attributes._fur, w = new Uint8Array(X.count); for (let i = 0; i < X.count; i++) w[i] = X.getW(i) > .02; const o = new Uint32Array(I.length); let n = 0;
+  for (let i = 0; i < I.length; i += 3) if (w[I[i]] | w[I[i + 1]] | w[I[i + 2]]) { o[n++] = I[i]; o[n++] = I[i + 1]; o[n++] = I[i + 2]; }
+  return new THREE.BufferAttribute(o.slice(0, n), 1);
+}
+function setShells(g, n) { const a = g.attributes.aShell; for (let i = 0; i < n; i++) a.array[i] = (n - i) / n;   /* снаружи внутрь: закрытые волоски отсекаются по глубине */ a.needsUpdate = true; g.instanceCount = n; }
 
 // Степь: бесконечная земля, трава и небо. Под шагающим зверем всё едет назад.
 const uni = { uScroll: { value: 0 }, uTime: { value: 0 }, uR: { value: 8 }, uFade: { value: 1 } };
@@ -188,9 +203,9 @@ function skyDome() {
       void main(){ vec3 n=normalize(d); float h=max(n.y,0.); vec3 c=mix(a,b,pow(clamp(h*1.7,0.,1.),.62)); vec2 p=n.xz/(h+.22)*1.4+uTime*.006; float f=vn(vec3(p,1.))*.5+vn(vec3(p*2.3,3.))*.3+vn(vec3(p*5.,5.))*.2; c=mix(c,mix(a,vec3(1.),.45),smoothstep(.48,.85,f)*.6*smoothstep(.02,.2,h)); gl_FragColor=vec4(c,1.);
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
-      }` }); const s = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 20), m); s.frustumCulled = false; s.renderOrder = -2; return s;
+      }` }); const s = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 20), m); s.frustumCulled = false; s.renderOrder = 5; return s;
 }
-const LIGHT = {
+const AMB = .3, LIGHT = {
   day: { sky: '#d3dcda', top: '#7fa3bd', ground: '#75653f', grass: '#a08c4c', sun: '#fff0d8', si: 2.7, env: .42, dir: [.55, 1, .75], hemi: .5 },
   dusk: { sky: '#8a6a5c', top: '#232c40', ground: '#51432f', grass: '#75653f', sun: '#ff9d5c', si: 3.6, env: .22, dir: [-.9, .42, .55], hemi: .35 },
 };
@@ -201,48 +216,75 @@ export class Viewer {
     r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.08; r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFShadowMap;
     el.append(r.domElement); this.scene = new THREE.Scene(); this.cam = new THREE.PerspectiveCamera(28, 1, .05, 200);
     const pm = new THREE.PMREMGenerator(r); this.scene.environment = pm.fromScene(new RoomEnvironment(), .04).texture; pm.dispose();
-    this.sun = new THREE.DirectionalLight(); this.sun.castShadow = true; this.sun.shadow.mapSize.set(2048, 2048); this.sun.shadow.radius = 5; this.sun.shadow.normalBias = .03;
+    this.sun = new THREE.DirectionalLight(); this.sun.castShadow = true; this.lite = LITE; this.sun.shadow.mapSize.setScalar(LITE ? 1024 : 2048); this.sun.shadow.radius = 5; this.sun.shadow.normalBias = .03;
     this.hemi = new THREE.HemisphereLight('#dfeaf0', '#6b5d45', .5); this.scene.add(this.sun, this.sun.target, this.hemi); this.transparent = transparent;
     this.dirty = true; this.parts = {}; this.spots = [];
     if (!transparent) {
-      this.floor = new THREE.Mesh(new THREE.CircleGeometry(1, 72).rotateX(-Math.PI / 2), groundMat()); this.floor.receiveShadow = true; this.grass = grass(matchMedia('(max-width:700px)').matches ? 7000 : 17000); this.sky = skyDome(); this.scene.add(this.floor, this.grass, this.sky); this.scene.fog = new THREE.Fog('#fff', 1, 10);
+      this.floor = new THREE.Mesh(new THREE.CircleGeometry(1, 72).rotateX(-Math.PI / 2), groundMat()); this.floor.receiveShadow = true; this.grass = grass(LITE ? 6000 : 17000); this.sky = skyDome(); this.scene.add(this.floor, this.grass, this.sky); this.scene.fog = new THREE.Fog('#fff', 1, 10);
     }
     this.setLight('day');
     if (controls) {
       const c = this.ctl = new OrbitControls(this.cam, r.domElement); c.enableDamping = true; c.maxPolarAngle = Math.PI * .53; c.enablePan = false; c.autoRotateSpeed = .8;
-      c.addEventListener('change', () => { this.dirty = true; }); c.addEventListener('start', () => { c.autoRotate = false; this.onStop?.(); });
+      c.addEventListener('change', () => { this.dirty = true; }); c.addEventListener('start', () => { c.autoRotate = false; this.moved = this.held = true; this.fly = null; this.onStop?.(); }); c.addEventListener('end', () => { this.held = false; this.touch = performance.now(); });
+      r.domElement.style.touchAction = 'pan-y';                      // вертикальный жест листает страницу, горизонтальный вращает, щипок приближает
     }
+    r.domElement.addEventListener('webglcontextlost', e => { if (this.dead) return; e.preventDefault(); r.setAnimationLoop(null); this.onLost?.(); });      // iOS отбирает контекст у вкладок в фоне
+    if (LITE) r.shadowMap.autoUpdate = false; this.n = 0;
     this.ro = new ResizeObserver(() => this.resize()); this.ro.observe(el); this.resize();
     this.on = true; this.io = new IntersectionObserver(e => { this.on = e[0].isIntersecting; this.last = 0; }); this.io.observe(el); if (controls) r.setAnimationLoop(t => this.tick(t));
   }
   tick(t) {
-    if (!this.on) return; const raw = this.last ? (t - this.last) / 1000 : .016, dt = Math.min(raw, .05); this.last = t; this.ctl?.update();
-    const m = this.motion; if (m?.busy && this.main.visible) { m.step(dt); uni.uScroll.value = m.scroll; uni.uTime.value += dt; this.dirty = true; this.tune(raw); }
+    if (!this.on) return; const m = this.motion, idle = this.lite && !this.held && !this.fly && !this.ctl?.autoRotate && !(m?.walk > 0 || m?.wantWalk) && t - (this.touch || 0) > 1500;
+    if (idle && this.last && t - this.last < 30) return;             // в покое телефону хватает 30 кадров в секунду — бережём батарею
+    const raw = this.last ? (t - this.last) / 1000 : .016, dt = Math.min(raw, .05); this.last = t; this.flight(dt); this.ctl?.update();
+    if (m?.busy && this.main.visible) { m.step(dt); uni.uScroll.value = m.scroll; uni.uTime.value += dt; this.follow(); this.dirty = true; if (!idle) this.tune(raw); }
     if (this.dirty) { this.dirty = false; this.render(); }
   }
-  // если кадры идут медленно, понемногу убираем слои меха, а затем чёткость
+  // Подстройка качества. Если шаг вниз не ускорил кадры, их ограничивает система (режим энергосбережения iOS — 30 к/с): возвращаем как было.
   tune(dt) {
-    this.ft = (this.ft ?? .016) * .94 + Math.min(dt, .3) * .06; if ((this.fc = (this.fc || 0) + 1) < 40 || this.ft < .03) return; this.fc = 0; const f = this.main.getObjectByName('fur'), h = this.main.getObjectByName('hair');
-    if (f && f.geometry.instanceCount > 10) setShells(f.geometry, Math.max(10, Math.round(f.geometry.instanceCount * .72))); else if (this.pr > 1) { this.pr = Math.max(1, this.pr - .4); this.resize(); } else if (h && h.geometry.drawRange.count > 6e4) h.geometry.setDrawRange(0, Math.floor(Math.min(h.geometry.drawRange.count, h.geometry.index.count) / 60) * 30);
+    if (this.tuned || dt > .3) return; if (++this.n < 25) return; this.sum = (this.sum || 0) + dt; if (this.n < 70) return;
+    const ms = this.sum / 46 * 1000; this.sum = 0; this.n = 0;
+    if (this.undo?.length) { if (ms > this.was * .93) { if (++this.fails > 1) { this.undo.forEach(f => f()); this.tuned = true; return; } } else { this.undo = []; this.fails = 0; } }
+    if (ms < 21.5) return; this.was = this.undo?.length ? this.was : ms; this.undo ??= []; this.fails ??= 0;
+    const f = this.main.getObjectByName('fur'), h = this.main.getObjectByName('hair'), n = f?.geometry.instanceCount, pr = this.pr, floor = this.lite ? 1.3 : 1;
+    if (n > 12) { setShells(f.geometry, Math.max(12, Math.round(n * .72))); this.undo.unshift(() => setShells(f.geometry, n)); }
+    else if (pr > floor) { this.pr = Math.max(floor, pr - .35); this.resize(); this.undo.unshift(() => { this.pr = pr; this.resize(); }); }
+    else if (n > 8) { setShells(f.geometry, 8); this.undo.unshift(() => setShells(f.geometry, n)); }
+    else if (h && h.geometry.drawRange.count > 6e4) { const c = h.geometry.drawRange.count; h.geometry.setDrawRange(0, Math.floor(Math.min(c, h.geometry.index.count) / 60) * 30); this.undo.unshift(() => h.geometry.setDrawRange(0, c)); }
+    else this.tuned = true;
+  }
+  // плавный перелёт камеры и крупный план морды
+  goto(pos, tgt, now) { if (!this.ctl || now) { this.cam.position.copy(pos); this.ctl?.target.copy(tgt); this.dirty = true; return; } this.fly = { a: this.cam.position.clone(), b: pos, c: this.ctl.target.clone(), d: tgt, t: 0 }; }
+  flight(dt) {
+    const f = this.fly; if (!f) return; f.t = Math.min(1, f.t + dt / .9); const e = f.t * f.t * (3 - 2 * f.t); this.cam.position.lerpVectors(f.a, f.b, e); this.ctl.target.lerpVectors(f.c, f.d, e); this.dirty = true; if (f.t === 1) this.fly = null;
+  }
+  setFace(v, now) {
+    this.face = v; if (!v) { const p = this.cam.position.clone(), t = this.ctl.target.clone(); this.frame(); const q = this.cam.position.clone(), u = this.ctl.target.clone(); this.moved = false; if (!now) { this.cam.position.copy(p); this.ctl.target.copy(t); } this.goto(q, u, now); return; }
+    const u = this.main.userData, k = u.hk, f = Math.tan(this.cam.fov * Math.PI / 360), t = new THREE.Vector3(u.eye[0] + this.main.position.x + k * .14, u.eye[1] - k * .1, 0), d = k * .88 / f / Math.min(1, this.cam.aspect * 1.15) + k * .3, az = .92;
+    this.moved = true; if (this.ctl) this.ctl.minDistance = k * 1.4; this.cam.near = .03; this.cam.updateProjectionMatrix(); this.hp = null; this.goto(new THREE.Vector3(t.x + d * Math.sin(az), t.y + d * .07, d * Math.cos(az)), t, now);
+  }
+  follow() {                                                         // в крупном плане камера идёт за головой
+    if (!this.face || !this.ctl) return; const h = new THREE.Vector3().setFromMatrixPosition((this.main.updateMatrixWorld(true), this.motion.b[this.motion.r.head].matrixWorld));
+    if (this.hp) { const d = h.clone().sub(this.hp); this.cam.position.add(d); this.ctl.target.add(d); if (this.fly) for (const k of 'abcd') this.fly[k].add(d); } this.hp = h;
   }
   setWalk(v) { if (this.motion) this.motion.wantWalk = +v; } setBreath(v) { if (this.motion) this.motion.wantBreath = +v; }
   pose(ph, walk = 1) { const m = this.motion; m.walk = walk; m.ph = ph; m.breath = 0; m.pose(); this.main.updateMatrixWorld(true); this.dirty = true; }
   setLight(k) {
     const l = LIGHT[k]; this.light = k; this.sun.color.set(l.sun); this.sun.intensity = l.si; this.scene.environmentIntensity = l.env; this.hemi.intensity = l.hemi;
-    if (!this.transparent) { this.scene.fog.color.set(l.sky); this.sky.material.uniforms.a.value.set(l.sky); this.sky.material.uniforms.b.value.set(l.top); this.floor.material.color.set(l.ground); this.grass.material.color.set(l.grass); } this.placeSun(); this.dirty = true;
+    if (!this.transparent) { this.scene.fog.color.set(l.sky); this.sky.material.uniforms.a.value.set(l.sky); this.sky.material.uniforms.b.value.set(l.top); this.floor.material.color.set(l.ground); this.grass.material.color.set(l.grass); } amb.value = k === 'day' ? AMB : AMB * .55; this.placeSun(); this.dirty = true;
   }
   placeSun() {
     const S = this.S || 4, d = new THREE.Vector3(...LIGHT[this.light].dir).normalize(); this.sun.target.position.set(0, S * .25, 0); this.sun.position.copy(d.multiplyScalar(S * 2)).add(this.sun.target.position);
     const c = this.sun.shadow.camera; c.left = c.bottom = -S; c.right = c.top = S; c.near = .1; c.far = S * 5; c.updateProjectionMatrix(); if (this.floor) { this.floor.scale.setScalar(S * 14); this.sky.scale.setScalar(S * 16); uni.uR.value = S * 1.7; this.scene.fog.near = S * 2.6; this.scene.fog.far = S * 10; }
   }
-  resize() { const w = this.el.clientWidth || 1, h = this.el.clientHeight || 1; this.pr ??= Math.min(devicePixelRatio, 2); this.r.setPixelRatio(this.pr); this.r.setSize(w, h); this.cam.aspect = w / h; this.cam.updateProjectionMatrix(); if (this.S && !this.moved) this.frame(); this.dirty = true; }
-  render() { this.r.render(this.scene, this.cam); this.onRender?.(); }
+  resize() { const w = this.el.clientWidth || 1, h = this.el.clientHeight || 1; this.pr ??= Math.min(devicePixelRatio, 2); this.r.setPixelRatio(this.pr); this.r.setSize(w, h); this.cam.aspect = w / h; this.cam.updateProjectionMatrix(); const as = w / h; if (this.S && (!this.moved || Math.abs(as / this.as - 1) > .35)) this.face ? this.setFace(true, true) : this.frame(); this.as = as; this.dirty = true; }
+  render() { if (this.lite) { const b = this.motion?.busy; this.r.shadowMap.needsUpdate = !b || (this.k = (this.k || 0) + 1) % (this.motion.walk > 0 ? 2 : 5) === 1; } this.r.render(this.scene, this.cam); this.onRender?.(); }
   async show(id) {
-    const small = matchMedia('(max-width:700px)').matches; const a = await makeAnimal(id, { shells: small ? 14 : 26, hairs: small ? 6000 : 16000 }); if (this.dead) return;
+    const a = await makeAnimal(id, LITE ? { shells: 15, hairs: 6500, lite: true } : {}); if (this.dead) return;
     const box = new THREE.Box3(); a.traverse(o => { if (o.isMesh && /body|hard|plain/.test(o.name)) box.union(o.geometry.boundingBox); }); const c = box.getCenter(new THREE.Vector3()); a.position.set(-c.x, 0, 0); this.scene.add(a); this.parts.animal = a; this.main = a; this.motion = a.userData.motion; this.motion?.pose();
     this.box = box.clone().translate(a.position); const s = this.box.getSize(new THREE.Vector3()); this.S = Math.max(s.x, s.y); this.H = s.y; this.placeSun(); this.frame();
   }
-  frame(az = .62, el = .13) {
+  frame(az = this.cam.aspect < .8 ? .85 : .62, el = .13) {
     const s = this.box.getSize(new THREE.Vector3()); const t = new THREE.Vector3(0, s.y * .47, 0); const f = Math.tan(this.cam.fov * Math.PI / 360);
     const w = s.x * Math.cos(az) + s.z * Math.sin(az); const d = Math.max(s.y / 2 / f, w / 2 / f / this.cam.aspect) * 1.18 + s.z / 2 + s.x * .22;
     this.ctl && (this.ctl.maxPolarAngle = Math.PI * .505); this.cam.position.set(Math.sin(az) * Math.cos(el) * d, t.y + Math.sin(el) * d, Math.cos(az) * Math.cos(el) * d); this.cam.near = d / 50; this.cam.far = d * 2.5 + this.S * 34; this.cam.updateProjectionMatrix();

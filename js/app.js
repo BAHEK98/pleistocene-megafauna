@@ -26,7 +26,7 @@ function catalog() {
     const l = SPECIES.filter(s => (!state.g || s.group === state.g) && (!state.c || s.cont.includes(state.c)) && (!state.d || s.diet === state.d) && (!q || [s.name, s.lat, s.lead, s.life, s.humans, s.end, ...s.sites.map(x => x[0])].join(' ').toLowerCase().replace(/ё/g, 'е').includes(q)))
       .sort((a, b) => state.s === 'name' ? a.name.localeCompare(b.name, 'ru') : state.s === 'to' ? a.to - b.to : b[state.s] - a[state.s]);
     $('.count').textContent = `${l.length} ${quant(l.length)}`;
-    $('.grid').innerHTML = l.map(s => `<a class="card" href="#${s.id}"><div class="im"><img loading="lazy" src="img/card/${s.id}.webp" alt=""></div><h3>${s.name}</h3><em>${s.lat}</em><dl><div><dt>Масса</dt><dd>${s.massT}</dd></div><div><dt>Исчез</dt><dd>≈ ${ka(s.to)} л. н.</dd></div></dl></a>`).join('') || '<p class="empty">Никого не нашлось. <button class="btn" type="button" id="reset">Сбросить фильтры</button></p>';
+    $('.grid').innerHTML = l.map(s => `<a class="card" href="#${s.id}"><div class="im"><img loading="lazy" decoding="async" width="900" height="600" src="img/card/${s.id}.webp" alt=""></div><h3>${s.name}</h3><em>${s.lat}</em><dl><div><dt>Масса</dt><dd>${s.massT}</dd></div><div><dt>Исчез</dt><dd>≈ ${ka(s.to)} л. н.</dd></div></dl></a>`).join('') || '<p class="empty">Никого не нашлось. <button class="btn" type="button" id="reset">Сбросить фильтры</button></p>';
     $('#reset')?.addEventListener('click', () => { Object.assign(state, { q: '', g: '', c: '', d: '' }); for (const k of 'qgcd') $('#' + k).value = ''; draw(); });
   };
   $('.filters').addEventListener('submit', e => e.preventDefault());
@@ -39,7 +39,7 @@ const sel = (id, t, o) => `<label>${t}<select id="${id}"><option value="">Люб
 function species(s) {
   const i = SPECIES.indexOf(s), pr = SPECIES.at(i - 1), nx = SPECIES[(i + 1) % SPECIES.length], sec = (t, x) => `<h2>${t}</h2><p>${x}</p>`;
   app.innerHTML = `<section class="stage" aria-label="3D-модель: ${s.name}"><img class="poster" src="img/card/${s.id}.webp" alt="${s.name}, реконструкция"><div class="title"><h1>${s.name}</h1><em>${s.lat}</em></div><div class="load" role="status">Загружаем 3D-модель…</div>
-    <div class="tip" hidden></div><div class="tools" hidden><button data-t="walk" aria-pressed="false">Ходьба</button><button data-t="breath" aria-pressed="${!calm}">Дыхание</button><button data-t="fur" aria-pressed="true">Шерсть</button><button data-t="human" aria-pressed="false">Человек рядом</button><button data-t="spots" aria-pressed="true">Анатомия</button>${s.scan ? `<button data-t="scan" aria-pressed="false">${s.scan.label}: скан</button>` : ''}<button data-t="dusk" aria-pressed="false">Закат</button><button data-t="rot" aria-pressed="${!calm}">Вращение</button></div></section>
+    <div class="tip" hidden></div><div class="tools" hidden><button data-t="face" aria-pressed="false">Морда</button><button data-t="walk" aria-pressed="false">Ходьба</button><button data-t="breath" aria-pressed="${!calm}">Дыхание</button><button data-t="fur" aria-pressed="true">Шерсть</button><button data-t="human" aria-pressed="false">Человек рядом</button><button data-t="spots" aria-pressed="true">Анатомия</button>${s.scan ? `<button data-t="scan" aria-pressed="false">${s.scan.label}: скан</button>` : ''}<button data-t="dusk" aria-pressed="false">Закат</button><button data-t="rot" aria-pressed="${!calm}">Вращение</button></div></section>
     <section class="facts"><dl class="wrap"><div><dt>Высота</dt><dd>${String(s.h).replace('.', ',')} м</dd></div><div><dt>Длина</dt><dd>${s.len}</dd></div><div><dt>Масса</dt><dd>${s.massT}</dd></div><div><dt>Жил</dt><dd>${ka(s.from)} — ${ka(s.to)} л. н.</dd></div><div><dt>Где</dt><dd>${s.cont.map(c => CONTINENTS[c]).join(', ')}</dd></div><div><dt>Ближайшая родня</dt><dd>${s.kin}</dd></div></dl></section>
     <div class="wrap body"><article><p class="lead">${s.lead}</p>${sec('Как выглядел', s.look)}${sec('Образ жизни', s.life)}${sec('Чем питался', s.food)}${sec('Встречи с людьми', s.humans)}${sec('Почему исчез', s.end)}</article>
     <aside><section class="trust"><h3>Насколько точна модель</h3><p>${s.model}</p></section><section><h3>Любопытное</h3><ul>${s.facts.map(f => `<li>${f}</li>`).join('')}</ul></section><section><h3>Находки</h3><ul>${s.sites.map(x => `<li>${x[0]}</li>`).join('')}</ul><a href="#map" id="tomap">Показать ареал на карте</a></section><section><h3>Источники</h3><ul>${s.src.map(([t, u]) => `<li><a href="${u}" target="_blank" rel="noopener">${t}</a></li>`).join('')}</ul></section></aside></div>
@@ -48,7 +48,7 @@ function species(s) {
   const st = $('.stage'), tip = $('.tip'); let v, gone = false; leave = () => { gone = true; v?.dispose(); };
   (async () => {
     try {
-      const { Viewer } = await import('./viewer.js'); if (gone) return; v = new Viewer(st); st.prepend(v.r.domElement); await v.show(s.id); if (gone) return;
+      const { Viewer } = await import('./viewer.js'); if (gone) return; v = new Viewer(st); v.onLost = () => { const again = () => { if (!gone && !document.hidden) { document.removeEventListener('visibilitychange', again); const y = scrollY; route(); scrollTo(0, y); } }; document.addEventListener('visibilitychange', again); setTimeout(again, 300); }; st.prepend(v.r.domElement); await v.show(s.id); if (gone) return;
       const pins = s.spots.map(([x, y, t, d], n) => {
         const b = document.createElement('button'); b.className = 'spot'; b.textContent = n + 1; b.setAttribute('aria-label', t); b.setAttribute('aria-expanded', 'false'); const p = v.anchor([x, y]);
         b.onclick = () => { const was = b.getAttribute('aria-expanded') === 'true'; close(); if (!was) { b.setAttribute('aria-expanded', 'true'); tip.innerHTML = `<h3>${t}</h3><p>${d}</p><button aria-label="Закрыть">×</button>`; tip.hidden = false; $('button', tip).onclick = close; } };
@@ -57,10 +57,11 @@ function species(s) {
       const close = () => { tip.hidden = true; pins.forEach(o => o.b.setAttribute('aria-expanded', 'false')); };
       v.onRender = () => { const back = v.cam.position.z < 0; pins.forEach(({ b, p }) => { const q = v.project(p); b.style.transform = `translate(${q.x}px,${q.y}px)`; b.classList.toggle('off', back); }); };
       const B = k => $(`[data-t=${k}]`), set = (k, on) => { B(k).setAttribute('aria-pressed', on); if (k === 'rot') v.ctl.autoRotate = on; };
-      v.onStop = () => set('rot', false); set('rot', !calm); v.setBreath(!calm); if (calm) v.motion.breath = 0;
+      v.onStop = () => set('rot', false); set('rot', !calm && !v.lite); v.setBreath(!calm); if (calm) v.motion.breath = 0;
       $('.tools').onclick = async e => {
         const b = e.target.closest('button'); if (!b) return; const k = b.dataset.t, on = b.getAttribute('aria-pressed') !== 'true'; set(k, on);
         if (k === 'fur') v.setFur(on);
+        if (k === 'face') { v.setFace(on, calm); st.classList.toggle('face', on); set('rot', false); }
         if (k === 'walk') v.setWalk(on);
         if (k === 'breath') v.setBreath(on);
         if (k === 'human') { b.disabled = true; await v.setHuman(on); b.disabled = false; }
@@ -130,3 +131,4 @@ function route() {
   const t = s?.name || NAMES[v]; document.title = t ? `${t} — Мегафауна плейстоцена` : 'Мегафауна плейстоцена'; scrollTo(0, 0); if (!first) app.focus({ preventScroll: true }); first = false;
 }
 addEventListener('hashchange', route); route();
+if (document.readyState !== 'loading') setTimeout(() => import('./viewer.js').catch(() => {}), 2000);          // заранее, чтобы модель открывалась быстрее

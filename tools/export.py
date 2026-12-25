@@ -23,14 +23,25 @@ def merge(g):
     Vs, Fs, Cs, Ns, o = [], [], [], [], 0
     for V, F, C in g: Vs.append(V); Fs.append(F+o); Cs.append(C); Ns.append(normals(V, F)); o += len(V)
     return np.vstack(Vs), np.vstack(Fs), np.vstack(Ns), np.clip(np.vstack(Cs), 0, 1)
+def thin(V, F, C):
+    """Крупные твёрдые детали (рога оленя) — упрощаем для телефона, цвет берём от ближайшей вершины."""
+    if len(F) < 3000: return V, F, C
+    from scipy.spatial import cKDTree; import fast_simplification as fs
+    v, f = fs.simplify(V.astype(np.float32), F.astype(np.int32), target_count=max(1500, len(F)//4)); return np.asarray(v, float), f, C[cKDTree(V).query(v)[1]]
 if __name__ == '__main__':
-    O = os.environ['OUT']+'/raw'; os.makedirs(O, exist_ok=True)
+    O = os.environ['OUT']+'/raw'; os.makedirs(O+'/lod', exist_ok=True)
     for k in sys.argv[1:]:
-        a = (species.ALL.get(k) or getattr(species, k))(); b = a.build(); m = float(max(b['L'].max(), 1e-3)); L = b['L']/m; L[L < .02] = 0
-        ms = [('body', b['V'], b['F'], b['N'], b['C']*b['ao'][:, None]**.8, np.c_[b['D'], L], .85, None)]; rig = None
-        if k != 'human': rig, W = R.build(a, b['V'], b['F']); ms[0] = (*ms[0][:7], W); hw = lambda g: np.vstack([R.rigid(b['V'], W, p[0]) for p in g])
-        else: hw = lambda g: None
-        if a.hard: V, F, N, C = merge(a.hard); ms.append(('hard', V, F, N, C, None, .5, hw(a.hard)))
-        V, F, N, C = merge(a.eyes); ms.append(('eyes', V, F, N, C, None, .12, hw(a.eyes)))
-        bb = np.vstack([x[1] for x in ms]); glb(f'{O}/{k}.glb', ms, dict(furLength=m, size=(bb.max(0)-bb.min(0)).round(3).tolist(), rig=rig, eye=a.eyes[0][0].mean(0).round(3).tolist()))
-        print(k, 'fur', round(m, 3), flush=True)
+        a = (species.ALL.get(k) or getattr(species, k))()
+        def out(b, path, small):
+          m = float(max(b['L'].max(), 1e-3)); L = b['L']/m; L[L < .02] = 0
+          ms = [('body', b['V'], b['F'], b['N'], b['C']*b['ao'][:, None]**.85, np.c_[b['D'], L], .85, None)]; rig = None
+          if k != 'human': rig, W = R.build(a, b['V'], b['F']); ms[0] = (*ms[0][:7], W); hw = lambda g: np.vstack([R.rigid(b['V'], W, p[0], rig) for p in g])
+          else: hw = lambda g: None
+          hard = [thin(*p) for p in a.hard] if small else a.hard
+          if hard: V, F, N, C = merge(hard); ms.append(('hard', V, F, N, C, None, .5, hw(hard)))
+          V, F, N, C = merge(a.eyes); ms.append(('eyes', V, F, N, C, None, .12, hw(a.eyes)))
+          bb = np.vstack([x[1] for x in ms]); glb(path, ms, dict(furLength=m, size=(bb.max(0)-bb.min(0)).round(3).tolist(), rig=rig, eye=a.eyes[0][0].mean(0).round(3).tolist(), hk=round(float(getattr(a, 'hk', .3)), 3)))
+          return m
+        b = a.build(); m = out(b, f'{O}/{k}.glb', False)
+        if k != 'human': out(a.lod(getattr(a, 'small', 30000)), f'{O}/lod/{k}.glb', True)
+        print(k, 'fur', round(m, 3), 'k', round(getattr(a, 'hk', 0), 2), flush=True)

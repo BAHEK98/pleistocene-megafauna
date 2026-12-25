@@ -60,14 +60,16 @@ def _eval(V, S):
     return d, I
 
 class Prim:
-    def __init__(s, name, P, k=.05, col=None, fur=None, sub=False, ref=(0, 0, 1), n=12, side=0):
+    def __init__(s, name, P, k=.05, col=None, fur=None, sub=False, ref=(0, 0, 1), n=12, side=0, over=0, mark=False, op=1.):
         P = np.array([list(p) + ([p[3]] if len(p) == 4 else []) for p in P], float)
         S = spline(P, n); S[:, 3:5] = np.maximum(S[:, 3:5], 1e-4)
         T = np.gradient(S[:, :3], axis=0); T /= np.linalg.norm(T, axis=1)[:, None] + 1e-9
         r = np.array(ref, float); B = r - (T @ r)[:, None] * T; B /= np.linalg.norm(B, axis=1)[:, None] + 1e-9
         s.S = np.hstack([S, np.cross(B, T), B]); s.T = T
         s.C = P[:, :3].copy(); s.n = n if len(P) > 2 else 1
-        s.name, s.k, s.col, s.fur, s.sub = name, k, col, fur, sub
+        s.name, s.k, s.col, s.fur, s.sub = name, max(k, 1e-4), col, fur, sub
+        s.over, s.mark, s.op = over, mark, op               # over: чёткая покраска поверх (ширина края, м); mark: только краска, без формы
+        r = s.S[:, 3:5].max(1)[:, None]; s.lo, s.hi = (S[:, :3]-r).min(0), (S[:, :3]+r).max(0)
 
 class Model:
     """add(name, [(x,y,z,a[,b])...]) — a: полутолщина в сагиттальной плоскости, b: полуширина вбок."""
@@ -81,13 +83,46 @@ class Model:
             s.p.append(Prim(name, [(p[0], p[1], -p[2], *p[3:]) for p in P], **kw))
     def one(s, name, P, **kw): s.p.append(Prim(name, P, **kw))
 
-    def mesh(s, res=230, faces=60000, smooth=2):
-        pos = [p for p in s.p if not p.sub]
+    def sdf(s, V, pad=.03):
+        """Точное поле в точках: та же последовательность гладких объединений, что и в сетке."""
+        V = np.asarray(V, float); D = np.full(len(V), 1e3)
+        for p in s.p:
+            if p.mark: continue
+            e = p.k+pad; i = np.where(((V > p.lo-e) & (V < p.hi+e)).all(1))[0]
+            if not len(i): continue
+            d = _eval(V[i], p.S)[0]; c = D[i]
+            if p.sub: q = np.maximum(p.k-abs(-d-c), 0)/p.k; D[i] = np.maximum(c, -d)+q*q*p.k*.25
+            else: q = np.maximum(p.k-abs(d-c), 0)/p.k; D[i] = np.minimum(c, d)-q*q*p.k*.25
+        return D
+    def zsurf(s, x, y, zmax=1.2, n=160):
+        """Полуширина тела в точке бокового вида (x, y); 0 — мимо силуэта."""
+        z = np.linspace(0, zmax, n); d = s.sdf(np.c_[np.full(n, x), np.full(n, y), z], .02); i = np.where(d < 0)[0]
+        if not len(i) or i[-1] == n-1: return 0.
+        i = i[-1]; return z[i]+(z[1]-z[0])*d[i]/(d[i]-d[i+1]) if d[i+1] < 1e2 else z[i]
+    def refine(s, V, F, C, R, target):
+        """Мельчим сетку внутри шара головы и сажаем вершины на точную поверхность."""
+        lv = int(np.clip(np.ceil(np.log2(s.h/target)), 0, 3))
+        for _ in range(lv):
+            a = np.linalg.norm(V-C, axis=1) < R; E = np.sort(np.vstack([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]]), 1); m = a[E].all(1)
+            U, inv = np.unique(E[m], axis=0, return_inverse=True); id_ = np.full(len(E), -1); id_[m] = len(V)+inv.ravel(); id_ = id_.reshape(3, -1).T
+            V = np.vstack([V, V[U].mean(1)]); n = (id_ >= 0).sum(1); out = [F[n == 0]]
+            f, e = F[n == 3], id_[n == 3]; out += [np.c_[f[:, 0], e[:, 0], e[:, 2]], np.c_[f[:, 1], e[:, 1], e[:, 0]], np.c_[f[:, 2], e[:, 2], e[:, 1]], e]
+            for k in range(3): q = (n == 1) & (id_[:, k] >= 0); f, e = F[q], id_[q, k]; out += [np.c_[f[:, k], e, f[:, (k+2) % 3]], np.c_[e, f[:, (k+1) % 3], f[:, (k+2) % 3]]]
+            F = np.vstack(out)
+        i = np.where(np.linalg.norm(V-C, axis=1) < R*.98)[0]; P = V[i]; e = target*.5; K = np.array([[1, -1, -1], [-1, -1, 1], [-1, 1, -1], [1, 1, 1.]]); lim = s.h*1.5
+        for it in range(5):
+            if it in (0, 2, 4): G = sum(k*s.sdf(P+k*e)[:, None] for k in K); G /= np.linalg.norm(G, axis=1)[:, None]+1e-9
+            P = P-G*np.clip(s.sdf(P), -lim, lim)[:, None]*.85
+        V[i] = P; return taubin(V, F, 1), F
+
+    def mesh(s, res=230, faces=60000, smooth=2, head=None, detail=None):
+        pos = [p for p in s.p if not p.sub and not p.mark]
         lo = np.min([(p.S[:, :3]-p.S[:, 3:5].max(1)[:, None]).min(0) for p in pos], 0)
         hi = np.max([(p.S[:, :3]+p.S[:, 3:5].max(1)[:, None]).max(0) for p in pos], 0)
         h = (hi-lo).max()/res; lo = lo-5*h; dim = np.ceil((hi-lo)/h).astype(int)+6
         D = np.full(dim, 1e3, np.float32)
         for p in s.p:
+            if p.mark: continue
             m = p.S[:, 3:5].max(1)[:, None]; e = p.k+4*h
             a = np.clip(np.floor(((p.S[:, :3]-m).min(0)-e-lo)/h).astype(int), 0, dim)
             b = np.clip(np.ceil(((p.S[:, :3]+m).max(0)+e-lo)/h).astype(int), 0, dim)
@@ -96,9 +131,10 @@ class Model:
         V, F, N, _ = marching_cubes(np.minimum(D, 6*h), 0)
         V = V*h+lo
         V = taubin(V, F, smooth)
-        if len(F) > faces:
-            V, F = fast_simplification.simplify(V.astype(np.float32), F.astype(np.int32), target_count=faces, agg=4)
-        F = keep_big(V, F); V, F = compact(V, F)
+        if (normals(V, F)*(V-V.mean(0))).sum() < 0: F = F[:, ::-1]
+        if head is not None: V, F = s.refine(V, F, *head[:3])
+        if detail: V = V+normals(V, F)*detail(V)[:, None]
+        F = keep_big(V, F); V, F = compact(V, F); s.full = V, F; V, F = simplify(V, F, faces, head)
         N = normals(V, F)
         if (N*(V-V.mean(0))).sum() < 0: F = F[:, ::-1]; N = -N
         return V, F, N
@@ -107,7 +143,7 @@ class Model:
         """Цвет, длина меха и направление ворса из ближайших примитивов + AO по полю."""
         W = 0; C = 0; L = 0; Dn = 0; s.w = {}
         for p in s.p:
-            if p.sub: continue
+            if p.sub or p.mark: continue
             d, I = _eval(V, p.S); w = np.exp(-np.maximum(d, -sigma)/sigma)+1e-12
             s.w[p.name] = s.w.get(p.name, 0)+w
             C = C+w[:, None]*hexc(p.col or default[0]); L = L+w*(default[1] if p.fur is None else p.fur)
@@ -120,6 +156,15 @@ class Model:
             ao += g*np.clip(1-f/(s.h*m), 0, 1); tot += g
         return C/W[:, None], L/W, Dn/(np.linalg.norm(Dn, axis=1)[:, None]+1e-9), np.clip(1-ao/tot*1.15, 0, 1)
 
+def simplify(V, F, faces, head=None):
+    """Квадрики в «линзе»: голова увеличена, поэтому на неё уходит больше треугольников."""
+    if len(F) <= faces: return V, F
+    if head is None: V, F = fast_simplification.simplify(V.astype(np.float32), F.astype(np.int32), target_count=faces, agg=4)
+    else:
+        C, R, _, m = head; d = V-C; r = np.linalg.norm(d, axis=1)+1e-9; V = C+d*(np.where(r < R, m*r, r+(m-1)*R)/r)[:, None]
+        V, F = fast_simplification.simplify(V.astype(np.float32), F.astype(np.int32), target_count=faces, agg=4); V = np.asarray(V, float)
+        d = V-C; r = np.linalg.norm(d, axis=1)+1e-9; V = C+d*(np.where(r < R*m, r/m, r-(m-1)*R)/r)[:, None]
+    return compact(V, keep_big(V, F))
 def adj(F, n):
     from scipy.sparse import coo_matrix
     i = np.r_[F[:, 0], F[:, 1], F[:, 2]]; j = np.r_[F[:, 1], F[:, 2], F[:, 0]]
