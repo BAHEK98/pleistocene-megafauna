@@ -1,6 +1,7 @@
 import { SPECIES, GROUPS, DIETS, CONTINENTS } from '../data/species.js';
 import { LAND, SPHERE } from '../data/land.js';
 import { SIZES } from '../data/sizes.js';
+import { SCENES } from '../data/scenes.js';
 
 const app = document.getElementById('app'), $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const by = Object.fromEntries(SPECIES.map(s => [s.id, s]));
@@ -36,11 +37,12 @@ function catalog() {
 const sel = (id, t, o) => `<label>${t}<select id="${id}"><option value="">Любая</option>${Object.entries(o).map(([k, v]) => `<option value="${k}"${state[id] === k ? ' selected' : ''}>${v}</option>`).join('')}</select></label>`.replace(id === 'g' ? /$^/ : 'Любая', id === 'c' ? 'Любой' : 'Любое');
 
 /* ── страница вида ── */
+const scene = s => { const p = SCENES[s.id], a = (u, t) => u ? `<a href="${u}" target="_blank" rel="noopener">${t}</a>` : t; return p ? `<figure class="scene"><img loading="lazy" decoding="async" src="img/scene/${s.id}.webp" width="${p.w}" height="${p.h}" style="max-width:min(100%,${Math.round(p.w * 1.3)}px)" alt="${s.name}: ${p.alt}"><figcaption class="wrap">${p.cap} <small>${a(p.url, p.by)}. ${a(p.licurl, p.lic)}</small></figcaption></figure>` : ''; };
 function species(s) {
   const i = SPECIES.indexOf(s), pr = SPECIES.at(i - 1), nx = SPECIES[(i + 1) % SPECIES.length], sec = (t, x) => `<h2>${t}</h2><p>${x}</p>`;
   app.innerHTML = `<section class="stage" aria-label="3D-модель: ${s.name}"><img class="poster" src="img/card/${s.id}.webp" alt="${s.name}, реконструкция"><div class="title"><h1>${s.name}</h1><em>${s.lat}</em></div><div class="load" role="status">Загружаем 3D-модель…</div>
     <div class="tip" hidden></div><div class="tools" hidden><button data-t="face" aria-pressed="false">Морда</button><button data-t="walk" aria-pressed="false">Ходьба</button><button data-t="breath" aria-pressed="${!calm}">Дыхание</button><button data-t="fur" aria-pressed="true">Шерсть</button><button data-t="human" aria-pressed="false">Человек рядом</button><button data-t="spots" aria-pressed="true">Анатомия</button>${s.scan ? `<button data-t="scan" aria-pressed="false">${s.scan.label}: скан</button>` : ''}<button data-t="dusk" aria-pressed="false">Закат</button><button data-t="rot" aria-pressed="${!calm}">Вращение</button></div></section>
-    <section class="facts"><dl class="wrap"><div><dt>Высота</dt><dd>${String(s.h).replace('.', ',')} м</dd></div><div><dt>Длина</dt><dd>${s.len}</dd></div><div><dt>Масса</dt><dd>${s.massT}</dd></div><div><dt>Жил</dt><dd>${ka(s.from)} — ${ka(s.to)} л. н.</dd></div><div><dt>Где</dt><dd>${s.cont.map(c => CONTINENTS[c]).join(', ')}</dd></div><div><dt>Ближайшая родня</dt><dd>${s.kin}</dd></div></dl></section>
+    <section class="facts"><dl class="wrap"><div><dt>Высота</dt><dd>${String(s.h).replace('.', ',')} м</dd></div><div><dt>Длина</dt><dd>${s.len}</dd></div><div><dt>Масса</dt><dd>${s.massT}</dd></div><div><dt>Жил</dt><dd>${ka(s.from)} — ${ka(s.to)} л. н.</dd></div><div><dt>Где</dt><dd>${s.cont.map(c => CONTINENTS[c]).join(', ')}</dd></div><div><dt>Ближайшая родня</dt><dd>${s.kin}</dd></div></dl></section>${scene(s)}
     <div class="wrap body"><article><p class="lead">${s.lead}</p>${sec('Как выглядел', s.look)}${sec('Образ жизни', s.life)}${sec('Чем питался', s.food)}${sec('Встречи с людьми', s.humans)}${sec('Почему исчез', s.end)}</article>
     <aside><section class="trust"><h3>Насколько точна модель</h3><p>${s.model}</p></section><section><h3>Любопытное</h3><ul>${s.facts.map(f => `<li>${f}</li>`).join('')}</ul></section><section><h3>Находки</h3><ul>${s.sites.map(x => `<li>${x[0]}</li>`).join('')}</ul><a href="#map" id="tomap">Показать ареал на карте</a></section><section><h3>Источники</h3><ul>${s.src.map(([t, u]) => `<li><a href="${u}" target="_blank" rel="noopener">${t}</a></li>`).join('')}</ul></section></aside></div>
     <nav class="prevnext" aria-label="Соседние виды"><a href="#${pr.id}"><small>Предыдущий</small>${pr.name}</a><a href="#${nx.id}"><small>Следующий</small>${nx.name}</a></nav>`;
