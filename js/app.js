@@ -5,7 +5,7 @@ import { SCENES } from '../data/scenes.js';
 
 const app = document.getElementById('app'), $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const by = Object.fromEntries(SPECIES.map(s => [s.id, s]));
-const COL = { prob: '#8a4b22', ung: '#c08a1e', carn: '#b02c14', xen: '#5d6b2f', mars: '#3a2618' };
+const COL = { prob: '#2b6a86', ung: '#4f7438', carn: '#c1440f', xen: '#7a4f8f', mars: '#15302c' };
 const ka = t => t >= 1000 ? `${String(t / 1000).replace('.', ',')} млн` : `${String(t).replace('.', ',')} тыс.`;
 const side = id => `img/side/${id}.webp`, calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
 const quant = n => n % 10 === 1 && n % 100 !== 11 ? 'вид' : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? 'вида' : 'видов';
@@ -14,11 +14,12 @@ let leave = null; const state = { q: '', g: '', c: '', d: '', s: 'h', cmp: ['mam
 /* ── каталог ── */
 function catalog() {
   const line = [...SPECIES].sort((a, b) => b.h - a.h), m = id => `calc(var(--m)*${SIZES[id].w})`;
-  app.innerHTML = `<section class="hero"><div class="wrap"><div><h1>Гиганты ледникового периода</h1></div><p>Двадцать четыре зверя, почти всех застали наши предки. Все стоят в одном масштабе: полоса — один метр. Выберите любого, чтобы рассмотреть его в 3D.</p>
+  app.innerHTML = `<section class="cover"><picture><source media="(max-aspect-ratio:1/1)" srcset="img/hero-m.webp"><img src="img/hero.webp" alt="Шерстистый мамонт на заснеженном поле у кромки леса, реконструкция" fetchpriority="high"></picture><div class="wrap"><h1>Гиганты ледникового периода</h1><div><p>Двадцать четыре зверя плейстоцена в 3D. Почти всех застали наши предки.</p><button class="btn" type="button" id="go">Смотреть всех</button></div></div></section>
+    <section class="hero"><div class="wrap"><div><h2>Все в одном масштабе</h2><p>Полоса — один метр. Выберите любого.</p></div>
     <div class="pbtn"><button aria-label="Листать назад" data-d="-1">←</button><button aria-label="Листать вперёд" data-d="1">→</button></div></div>
     <div class="parade" tabindex="0" aria-label="Животные в едином масштабе"><div class="track"><span class="man" style="width:${m('human')}"><img src="${side('human')}" alt="Человек"><b>Человек</b><i>1,75 м</i></span>
     ${line.map(s => `<a href="#${s.id}" style="width:${m(s.id)}"><img src="${side(s.id)}" alt="" style="aspect-ratio:${SIZES[s.id].w}/${SIZES[s.id].h}"><b>${s.name}</b><i>${String(s.h).replace('.', ',')} м</i></a>`).join('')}</div></div></section>
-    <div class="wrap"><form class="filters" role="search"><label class="q">Поиск<input id="q" type="search" placeholder="Мамонт, Smilodon, Аляска…" value="${state.q.replace(/"/g, '&quot;')}"></label>
+    <div class="wrap cat"><h2>Каталог</h2><form class="filters" role="search"><label class="q">Поиск<input id="q" type="search" placeholder="Мамонт, Smilodon, Аляска…" value="${state.q.replace(/"/g, '&quot;')}"></label>
     ${sel('g', 'Группа', GROUPS)}${sel('c', 'Континент', CONTINENTS)}${sel('d', 'Питание', DIETS)}
     <label>Порядок<select id="s"><option value="h">По росту</option><option value="mass">По массе</option><option value="to">Кто вымер позже</option><option value="name">По алфавиту</option></select></label><span class="count" role="status"></span></form><div class="grid"></div></div>`;
   $('#s').value = state.s;
@@ -27,11 +28,12 @@ function catalog() {
     const l = SPECIES.filter(s => (!state.g || s.group === state.g) && (!state.c || s.cont.includes(state.c)) && (!state.d || s.diet === state.d) && (!q || [s.name, s.lat, s.lead, s.life, s.humans, s.end, ...s.sites.map(x => x[0])].join(' ').toLowerCase().replace(/ё/g, 'е').includes(q)))
       .sort((a, b) => state.s === 'name' ? a.name.localeCompare(b.name, 'ru') : state.s === 'to' ? a.to - b.to : b[state.s] - a[state.s]);
     $('.count').textContent = `${l.length} ${quant(l.length)}`;
-    $('.grid').innerHTML = l.map(s => `<a class="card" href="#${s.id}"><div class="im"><img loading="lazy" decoding="async" width="900" height="600" src="img/card/${s.id}.webp" alt=""></div><h3>${s.name}</h3><em>${s.lat}</em><dl><div><dt>Масса</dt><dd>${s.massT}</dd></div><div><dt>${s.to ? 'Исчез' : 'Судьба'}</dt><dd>${s.gone || `≈ ${ka(s.to)} л. н.`}</dd></div></dl></a>`).join('') || '<p class="empty">Никого не нашлось. <button class="btn" type="button" id="reset">Сбросить фильтры</button></p>';
+    $('.grid').innerHTML = l.map(s => `<a class="card" href="#${s.id}"><div class="im"><img loading="lazy" decoding="async" width="1200" height="800" src="img/card/${s.id}.webp" srcset="img/card/${s.id}-s.webp 600w,img/card/${s.id}.webp 1200w" sizes="(max-width:800px) 92vw,(max-width:1240px) 46vw,440px" alt=""></div><div class="nm"><h3>${s.name}</h3><em>${s.lat}</em></div><dl><div><dt>Масса</dt><dd>${s.massT}</dd></div><div><dt>${s.to ? 'Исчез' : 'Судьба'}</dt><dd>${s.gone || `≈ ${ka(s.to)} л. н.`}</dd></div></dl></a>`).join('') || '<p class="empty">Никого не нашлось. <button class="btn" type="button" id="reset">Сбросить фильтры</button></p>';
     $('#reset')?.addEventListener('click', () => { Object.assign(state, { q: '', g: '', c: '', d: '' }); for (const k of 'qgcd') $('#' + k).value = ''; draw(); });
   };
   $('.filters').addEventListener('submit', e => e.preventDefault());
   $('.filters').addEventListener('input', e => { state[e.target.id] = e.target.value; draw(); }); draw();
+  $('#go').onclick = () => $('.cat').scrollIntoView({ behavior: calm ? 'auto' : 'smooth' });
   $$('.pbtn button').forEach(b => b.onclick = () => $('.parade').scrollBy({ left: b.dataset.d * innerWidth * .7, behavior: calm ? 'auto' : 'smooth' }));
 }
 const sel = (id, t, o) => `<label>${t}<select id="${id}"><option value="">Любая</option>${Object.entries(o).map(([k, v]) => `<option value="${k}"${state[id] === k ? ' selected' : ''}>${v}</option>`).join('')}</select></label>`.replace(id === 'g' ? /$^/ : 'Любая', id === 'c' ? 'Любой' : 'Любое');
@@ -42,10 +44,10 @@ function species(s) {
   const i = SPECIES.indexOf(s), pr = SPECIES.at(i - 1), nx = SPECIES[(i + 1) % SPECIES.length], sec = (t, x) => `<h2>${t}</h2><p>${x}</p>`;
   app.innerHTML = `<section class="stage" aria-label="3D-модель: ${s.name}"><img class="poster" src="img/card/${s.id}.webp" alt="${s.name}, реконструкция"><div class="title"><h1>${s.name}</h1><em>${s.lat}</em></div><div class="load" role="status">Загружаем 3D-модель…</div>
     <div class="tip" hidden></div><div class="tools" hidden><button data-t="face" aria-pressed="false">Морда</button><button data-t="walk" aria-pressed="false">Ходьба</button><button data-t="breath" aria-pressed="${!calm}">Дыхание</button><button data-t="fur" aria-pressed="true">Шерсть</button><button data-t="human" aria-pressed="false">Человек рядом</button><button data-t="spots" aria-pressed="true">Анатомия</button>${s.scan ? `<button data-t="scan" aria-pressed="false">${s.scan.label}: скан</button>` : ''}<button data-t="dusk" aria-pressed="false">Закат</button><button data-t="rot" aria-pressed="${!calm}">Вращение</button></div></section>
-    <section class="facts"><dl class="wrap"><div><dt>Высота</dt><dd>${String(s.h).replace('.', ',')} м</dd></div><div><dt>Длина</dt><dd>${s.len}</dd></div><div><dt>Масса</dt><dd>${s.massT}</dd></div><div><dt>Жил</dt><dd>${ka(s.from)} ${s.gone ? `л. н. — ${s.to ? s.gone : 'наши дни'}` : `— ${ka(s.to)} л. н.`}</dd></div><div><dt>Где</dt><dd>${s.cont.map(c => CONTINENTS[c]).join(', ')}</dd></div><div><dt>Ближайшая родня</dt><dd>${s.kin}</dd></div></dl></section>${scene(s)}
+    <section class="facts"><dl class="wrap"><div><dt>Высота</dt><dd>${String(s.h).replace('.', ',')} м</dd></div><div><dt>Длина</dt><dd>${s.len}</dd></div><div><dt>Масса</dt><dd>${s.massT}</dd></div><div><dt>Жил</dt><dd>${`${ka(s.from)} ${s.gone ? `л. н. — ${s.to ? s.gone : 'наши дни'}` : `— ${ka(s.to)} л. н.`}`.replace(/ (л\.|н\.|тыс\.|млн|—)/g, '\u00a0$1')}</dd></div><div><dt>Где</dt><dd>${s.cont.map(c => CONTINENTS[c]).join(', ')}</dd></div><div><dt>Ближайшая родня</dt><dd>${s.kin}</dd></div></dl></section>${scene(s)}
     <div class="wrap body"><article><p class="lead">${s.lead}</p>${sec('Как выглядел', s.look)}${sec('Образ жизни', s.life)}${sec('Чем питался', s.food)}${sec('Встречи с людьми', s.humans)}${sec(s.to ? 'Почему исчез' : 'Что с ним стало', s.end)}</article>
     <aside><section class="trust"><h3>Насколько точна модель</h3><p>${s.model}</p></section><section><h3>Любопытное</h3><ul>${s.facts.map(f => `<li>${f}</li>`).join('')}</ul></section><section><h3>Находки</h3><ul>${s.sites.map(x => `<li>${x[0]}</li>`).join('')}</ul><a href="#map" id="tomap">Показать ареал на карте</a></section><section><h3>Источники</h3><ul>${s.src.map(([t, u]) => `<li><a href="${u}" target="_blank" rel="noopener">${t}</a></li>`).join('')}</ul></section></aside></div>
-    <nav class="prevnext" aria-label="Соседние виды"><a href="#${pr.id}"><small>Предыдущий</small>${pr.name}</a><a href="#${nx.id}"><small>Следующий</small>${nx.name}</a></nav>`;
+    <nav class="prevnext" aria-label="Соседние виды">${[[pr, "Предыдущий"], [nx, "Следующий"]].map(([x, t]) => `<a href="#${x.id}"><img loading="lazy" src="img/card/${x.id}.webp" alt=""><small>${t}</small><span>${x.name}</span></a>`).join("")}</nav>`;
   $('#tomap').onclick = () => { state.map = s.id; };
   const st = $('.stage'), tip = $('.tip'); let v, gone = false; leave = () => { gone = true; v?.dispose(); };
   (async () => {
@@ -129,8 +131,9 @@ const VIEWS = { catalog, size, time, map, quiz }, NAMES = { size: 'Размер�
 let first = true;
 function route() {
   const h = location.hash.slice(1) || 'catalog'; leave?.(); leave = null; const s = by[h], v = VIEWS[h] ? h : 'catalog';
-  s ? species(s) : VIEWS[v](); $$('header nav a').forEach(a => a.getAttribute('href') === '#' + (s ? 'catalog' : v) ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
+  document.body.classList.toggle('over', !!s || v === 'catalog'); s ? species(s) : VIEWS[v](); bar(); $$('header nav a').forEach(a => a.getAttribute('href') === '#' + (s ? 'catalog' : v) ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
   const t = s?.name || NAMES[v]; document.title = t ? `${t} — Мегафауна плейстоцена` : 'Мегафауна плейстоцена'; scrollTo(0, 0); if (!first) app.focus({ preventScroll: true }); first = false;
 }
+const top_ = $('.top'), bar = () => top_.classList.toggle('solid', scrollY > 90); addEventListener('scroll', bar, { passive: true });
 addEventListener('hashchange', route); route();
 if (document.readyState !== 'loading') setTimeout(() => import('./viewer.js').catch(() => {}), 2000);          // заранее, чтобы модель открывалась быстрее

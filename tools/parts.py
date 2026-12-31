@@ -32,8 +32,8 @@ class Animal(Model):
             V, F, X = sphere(C, r, s.eyeseg); d = X@o; f0 = np.cross([0, 1, 0], o); f0 /= np.linalg.norm(f0); up = np.cross(o, f0); fw = f0*np.sign(f0[0] or 1)   # fw — к носу
             f_ = fw*np.cos(tilt)-up*np.sin(tilt); u_ = up*np.cos(tilt)+fw*np.sin(tilt); eu, ev = X@f_, X@u_
             rad = np.where(d > 0, np.hypot(eu, ev), 2.); th = np.arctan2(ev, eu); fib = .82+.3*np.sin(th*23+3*np.sin(th*7))*np.sin(th*41); I = hexc(iris)
-            pup = np.hypot(eu/.32, ev/.32) if pupil == 'round' else np.maximum(abs(eu)/.48, abs(ev)/.2)
-            ic = I[None]*fib[:, None]*(1.5-1.0*ss(.5, .8, rad))[:, None]; sc = hexc('#3a2a20')[None]*(1+.7*ss(.85, 1, rad))[:, None]
+            pup = np.hypot(eu/.36, ev/.36) if pupil == 'round' else np.maximum(abs(eu)/.55, abs(ev)/.26)
+            ic = I[None]*fib[:, None]*(.95-.62*ss(.5, .8, rad))[:, None]; sc = hexc('#3a2a20')[None]*(1+.7*ss(.85, 1, rad))[:, None]
             col_ = ic+(sc-ic)*ss(.76, .84, rad)[:, None]; col_ = hexc('#020202')+(col_-hexc('#020202'))*ss(.92, 1.08, pup)[:, None]
             s.eyes.append((V, F, col_))
             for q, op in ((1, open_[0]), (-1, open_[1])):
@@ -56,7 +56,7 @@ class Animal(Model):
         if len(Q) > 1: s.add('musc', Q, k=k, col=col or s.p[0].col, fur=s.p[0].fur if fur is None else fur, n=6)
     def muscles(s, H, fx, rx, el, st, ho, col, fur, amt=1.):
         """Поверхностные мышцы четвероногого в долях H: el, st, ho — высота локтя, колена и скакательного сустава."""
-        S = lambda P: [tuple(H*q for q in p) for p in P]; B = lambda P: s.bulge(S(P), .045*H, .3*amt, col, fur); G = lambda P, r=.014: s.soft(S(P), r*H, .065*H, amt)
+        S = lambda P: [tuple(H*q for q in p) for p in P]; B = lambda P: s.bulge(S(P), .045*H, .3*amt, col, fur); G = lambda P, r=.014: s.soft(S(P), r*H, .07*H, amt*.45)
         B([(fx-.01, .93, .05, .03), (fx+.075, .74, .055, .035)]); B([(fx-.11, .89, .055, .03), (fx-.01, .73, .06, .035)])                       # над- и подостная
         B([(fx-.14, .72, .055, .04), (fx-.1, .61, .065, .045), (fx-.055, el+.02, .034, .03)]); B([(fx+.1, .74, .045, .035), (fx+.065, .6, .042, .035)])   # трицепс, дельта
         B([(rx+.15, .84, .05, .035), (rx+.03, .81, .065, .04)]); B([(rx+.17, .74, .05, .035), (rx+.175, .63, .055, .04), (rx+.15, st, .034, .03)])      # ягодичная, широкая бедра
@@ -64,7 +64,7 @@ class Animal(Model):
         B([(rx+.04, st-.06, .036, .03), (rx-.045, ho+.07, .022, .02)])
         G([(fx-.05, .93), (fx+.0, .82), (fx+.03, .72)]); G([(fx-.03, .73), (fx-.015, .63), (fx+.0, .54)]); G([(fx-.19, .86), (fx-.2, .72), (fx-.15, .58)])
         G([(rx+.105, .8), (rx+.115, .67), (rx+.125, st+.02)]); G([(rx-.04, .75), (rx-.005, .61), (rx+.04, st-.04)]); G([(rx+.27, .78), (rx+.255, .66), (rx+.22, .57)])
-        s.ribs = (H*(rx+.32), H*(fx-.2), .001*H*amt, H)
+        s.ribs = (H*(rx+.32), H*(fx-.2), .0003*H*amt, H)
     def ear(s, base, tip, thick, width, col, inner='#6b4a3c', fur=.01, ref=(0, 0, 1), cup=(1, 0, .25), k=.02, shape=(.62, 1, .85, .25)):
         b, t = np.array(base, float), np.array(tip, float); n = np.array(cup, float); n /= np.linalg.norm(n)
         P = [(*(b+(t-b)*q), thick*(1.2-.6*q), width*w) for q, w in zip((0, .4, .75, 1), shape)]

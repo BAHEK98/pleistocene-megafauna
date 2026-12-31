@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from '../vendor/three/loaders/GLTFLoader.js';
 import { OrbitControls } from '../vendor/three/controls/OrbitControls.js';
-import { RoomEnvironment } from '../vendor/three/environments/RoomEnvironment.js';
+import { Place, PLACE, NOISE, uni, sky, dust } from './place.js';
 import { makeSkeleton, Motion } from './motion.js';
 import { MeshoptDecoder } from '../vendor/three/libs/meshopt_decoder.module.js';
 
@@ -16,26 +16,21 @@ export const loadModel = id => {
   return g;
 };
 
-const NOISE = /* glsl */`
-float h31(vec3 p){ p=fract(p*vec3(.1031,.1030,.0973)); p+=dot(p,p.yxz+33.33); return fract((p.x+p.y)*p.z); }
-float vn(vec3 p){ vec3 i=floor(p),f=fract(p); f=f*f*(3.-2.*f);
-  return mix(mix(mix(h31(i),h31(i+vec3(1,0,0)),f.x),mix(h31(i+vec3(0,1,0)),h31(i+vec3(1,1,0)),f.x),f.y),
-             mix(mix(h31(i+vec3(0,0,1)),h31(i+vec3(1,0,1)),f.x),mix(h31(i+vec3(0,1,1)),h31(i+vec3(1,1,1)),f.x),f.y),f.z); }`;
-
 // Кожа: процедурный микрорельеф (морщины/поры) возмущением нормали
 function skinMaterial(src, scale, kind) {
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: src.roughness, metalness: 0 });
-  if (kind === 'eyes') return new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: .35, clearcoat: 1, clearcoatRoughness: .03, envMapIntensity: 1.5 });
+  if (kind === 'eyes') return new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: .35, clearcoat: .8, clearcoatRoughness: .04, envMapIntensity: .22 });
   const flat = kind !== 'body'; m.customProgramCacheKey = () => 'skin-' + kind;
   m.onBeforeCompile = s => {
-    s.uniforms.uS = { value: scale };
-    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vO;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvO=position;');
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vO; uniform float uS;${NOISE}
+    s.uniforms.uS = { value: scale }; Object.assign(s.uniforms, dust);
+    s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\nvarying vec3 vO; varying float vF; ${kind === 'body' ? 'attribute vec4 _fur;' : ''}`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>\nvO=position; vF=${kind === 'body' ? '_fur.w' : '0.'};`);
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vO; varying float vF; uniform float uS; ${DUST_P}${NOISE}
       float bump(vec3 p){ ${kind === 'hard'
         ? 'return vn(p*uS*vec3(2.,.6,2.))*.7+vn(p*uS*4.)*.3;'
         : 'float a=vn(p*uS), b=vn(p*uS*2.7+3.); return (1.-abs(a*2.-1.))*.6+(1.-abs(b*2.-1.))*.35+vn(p*uS*7.)*.15;'} }`)
-      .replace('#include <color_fragment>', `#include <color_fragment>\n float bh=bump(vO); diffuseColor.rgb*=${flat ? '.86+.2*bh' : '.78+.34*bh'};`)
+      .replace('#include <color_fragment>', `#include <color_fragment>\n float bh=bump(vO); diffuseColor.rgb*=${flat ? '.8+.26*bh' : '.78+.34*bh'}; ${kind === 'hard' ? HARD : ''} ${kind === 'plain' ? '' : DUST.replaceAll('vR', 'vO')} float fk=smoothstep(.02,.08,vF); diffuseColor.rgb*=1.-.5*fk;`)
+      .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n reflectedLight.directSpecular*=1.-fk; reflectedLight.indirectSpecular*=1.-.8*fk;')
       .replace('#include <normal_fragment_maps>', flat ? '#include <normal_fragment_maps>' : `#include <normal_fragment_maps>
         { vec3 px=dFdx(-vViewPosition), py=dFdy(-vViewPosition); vec3 r1=cross(py,normal), r2=cross(normal,px); float det=dot(px,r1);
           float k=${'.5'}/uS; float bx=bump(vO+dFdx(vO))-bh, by=bump(vO+dFdy(vO))-bh; vec3 g=sign(det)*(bx*r1+by*r2)*k; normal=normalize(abs(det)*normal-g); }`);
@@ -43,6 +38,10 @@ function skinMaterial(src, scale, kind) {
   return m;
 }
 
+// Бивень и рог: продольные трещинки, поперечные кольца роста, потемнение
+const HARD = `{ float a=vn(vO*uS*vec3(.35,.35,.35)), b=vn(vO*uS*vec3(5.,.8,5.)), c=vn(vO*uS*1.7+5.); diffuseColor.rgb*=mix(vec3(1.),vec3(.8,.66,.46),smoothstep(.3,.85,a*.6+c*.4)*.75)*(.8+.3*b); }`;
+// Пыль, земля или снег на ногах
+const DUST_P = 'uniform vec3 uDust; uniform vec2 uDk;', DUST = ` { float dn=vn(vR*vec3(9.,5.,9.))*.6+vn(vR*23.)*.4; float dk=smoothstep(uDk.x*(.1+1.6*dn),0.,vR.y)*smoothstep(.3,.62,dn+.25*(1.-vR.y/uDk.x))*uDk.y; diffuseColor.rgb=mix(diffuseColor.rgb,uDust*(.75+.5*dn),dk); }`;
 // Общая для «оболочек» и отдельных прядей форма волоса: корень, направление, изгиб под тяжестью
 const HAIR = /* glsl */`${NOISE}
   vec3 hairOff(vec3 p, vec3 nn, vec4 fur, float L, float h, out vec3 d){
@@ -54,43 +53,46 @@ const HAIR = /* glsl */`${NOISE}
 const SKIN_T = `\n#ifdef USE_SKINNING\n vT=(skinMatrix*vec4(vT,0.)).xyz;\n#endif\n vT=(modelViewMatrix*vec4(vT,0.)).xyz;`;
 // Блик вдоль волоса (модель Каджия — Кая) и просвечивание кромки против солнца
 const SHEEN = /* glsl */`#include <lights_fragment_end>
+  reflectedLight.directSpecular*=.12;
   #if NUM_DIR_LIGHTS > 0
   { vec3 T=normalize(vT+(vec3(h31(vec3(hr,1.,2.)),h31(vec3(hr,3.,4.)),h31(vec3(hr,5.,6.)))-.5)*.55), Ld=directionalLights[0].direction, V=normalize(vViewPosition), Hv=normalize(Ld+V);
     float lit=clamp(dot(reflectedLight.directDiffuse,vec3(.33))/(dot(diffuseColor.rgb,vec3(.33))+.01),0.,1.);
     float a=dot(T,Hv), b=dot(T,Hv+normal*.12); float s1=pow(max(0.,1.-a*a),70.), s2=pow(max(0.,1.-b*b),18.);
-    reflectedLight.directSpecular+=directionalLights[0].color*lit*(s1*.035*vec3(1.)+s2*.16*diffuseColor.rgb)*smoothstep(.1,1.,vH);
-    float rim=pow(1.-abs(dot(normal,V)),3.)*max(0.,dot(-V,Ld)*.5+.5); reflectedLight.directDiffuse+=diffuseColor.rgb*directionalLights[0].color*rim*.35*vH; }
+    reflectedLight.directSpecular+=directionalLights[0].color*lit*(s1*.009*vec3(1.)+s2*(.1*diffuseColor.rgb+vec3(.0125,.0115,.0105)*(gl<1.?.5+gl:.25)))*smoothstep(.1,1.,vH)*gl;
+    float rim=pow(1.-abs(dot(normal,V)),3.)*max(0.,dot(-V,Ld)*.5+.5); reflectedLight.directDiffuse+=diffuseColor.rgb*directionalLights[0].color*rim*.09*vH; }
   #endif`;
 
 // Lambert не знает бликов и карты окружения: блик прибавляем к рассеянному свету, а окружение заменяем мягким светом сверху
-const SHEEN_LITE = SHEEN.replaceAll('directSpecular', 'directDiffuse') + `\n reflectedLight.indirectDiffuse+=diffuseColor.rgb*uAmb*(.78+.22*normal.y);`;
-const amb = { value: .1 };
+const SHEEN_LITE = SHEEN.replaceAll('directSpecular', 'directDiffuse') + `\n { vec3 wn=inverseTransformDirection(normal,viewMatrix); reflectedLight.indirectDiffuse+=diffuseColor.rgb*max(vec3(0.),uAmb[0]+uAmb[1]*wn.x+uAmb[2]*wn.y+uAmb[3]*wn.z)*.95; }`;
 const hairMaterial = (lite, o) => lite ? new THREE.MeshLambertMaterial({ vertexColors: true, side: o.side ?? THREE.FrontSide }) : new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0, envMapIntensity: .75, ...o });
 
-function furMaterial(L, cell, lite) {
+function furMaterial(L, cell, lite, S) {
   const m = hairMaterial(lite, { roughness: .85 }); m.customProgramCacheKey = () => 'fur' + lite;
   m.onBeforeCompile = s => {
-    Object.assign(s.uniforms, { uL: { value: L }, uC: { value: cell }, uAmb: amb });
+    Object.assign(s.uniforms, { uL: { value: L }, uC: { value: cell }, uK: { value: 1.35 / Math.sqrt(S) }, uAmb: sky, ...dust });
     s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>
-      attribute vec4 _fur; attribute float aShell; uniform float uL; varying vec3 vR,vNo,vT; varying float vH,vLen;${HAIR}`)
-      .replace('#include <begin_vertex>', `vec3 nn=normalize(normal), d; vR=position; vH=aShell; vLen=_fur.w; vNo=nn;
+      attribute vec4 _fur; attribute float aShell; uniform float uL; varying vec3 vR,vNo,vT,vD; varying float vH,vLen;${HAIR}`)
+      .replace('#include <begin_vertex>', `vec3 nn=normalize(normal), d; vR=position; vH=aShell; vLen=_fur.w; vNo=nn; vD=_fur.xyz+vec3(0.,-.55,0.); vD=vD-nn*dot(vD,nn); vD/=length(vD)+1e-4;
         vec3 transformed=position+hairOff(position,nn,_fur,uL,aShell,d); vT=mix(nn,d,.35+.6*aShell); ${SKIN_T}`);
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
-      uniform float uC,uL,uAmb; varying vec3 vR,vNo,vT; varying float vH,vLen;${NOISE}`)
+      uniform vec3 uAmb[4]; uniform float uC,uL,uK; varying vec3 vR,vNo,vT,vD; varying float vH,vLen; ${DUST_P}${NOISE}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         if(vLen<.03) discard;
-        float cz=uC*(vLen<.36?.55:1.); vec3 q=vR/cz; vec3 ce=floor(q); vec3 f=fract(q)-.5; vec3 n0=normalize(vNo); f-=n0*dot(f,n0);
+        float cz=uC*(vLen<.36?.55:1.), sh=smoothstep(.02,.09,uL); vec3 dd=normalize(vD+1e-5); vec3 q=(vR-dd*dot(vR,dd)*mix(.86,.45,sh))/cz; vec3 ce=floor(q); vec3 f=fract(q)-.5; vec3 n0=normalize(vNo); f-=n0*dot(f,n0);
         float hr=h31(ce+11.); float hh=.45+.55*hr; float t=vH/hh;
         float r=.66*(1.-t*t*.7); float w=max(length(fwidth(q))*.6,.04);
         float a=(1.-smoothstep(r-w,r+w,length(f)))*step(vH,hh);
-        a=mix(a,(1.-t)*.75*step(vH,hh),clamp(w*1.1-.35,0.,1.));
+        a=mix(a,(1.-t)*.75*step(vH,hh),clamp(w*2.4-.35,0.,1.));
         if(a<.3) discard; diffuseColor.a=1.;
-        float tuft=vn(vR/uC*.13), lg=clamp(uL*9.,0.,1.);
-        float sh=smoothstep(.02,.075,uL), px=clamp(length(fwidth(q))*.9,0.,1.);
-        diffuseColor.rgb*=mix(mix(.74,.3,sh),1.1,pow(vH,.75))*mix(1.,.8+.4*hr,mix(.4,1.,sh)*(1.-.6*px))*mix(.86+.2*tuft,.66+.55*tuft,lg);
-        diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(1.12,1.02,.86),step(.8,hr)*.6);`)
+        vec3 qs=vR-dd*dot(vR,dd)*.93; float tuft=vn(vR/uC*.13), lg=clamp(uL*9.,0.,1.), px=clamp(length(fwidth(q))*.9,0.,1.);
+        float gl=1.-.92*px, st=vn(qs/uC*.42)*.5+vn(qs/uC*.17+9.)*.5, pat=vn(vR*2.3+3.)*.6+vn(vR*6.1)*.4;           /* пряди вдоль ворса и крупные перепады цвета */
+        /* слипшиеся пряди, видимые издалека: шум, размытый вдоль ворса */
+        float wv=0.; vec3 qw=vR*uK*46.; for(int i=0;i<${lite ? 2 : 4};i++) wv+=vn(qw+dd*(float(i)*1.3)); wv/=${lite ? '2.' : '4.'}; wv=clamp((wv-.5)*${lite ? '1.3' : '1.9'}+.5,0.,1.);
+        diffuseColor.rgb*=.76+.48*wv; diffuseColor.rgb*=1.22*mix(.68+.64*st,1.,px*.4)*(.84+.32*pat); diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(1.1,.97,.8),smoothstep(.45,.8,pat)*.5);
+        diffuseColor.rgb*=mix(mix(.7,.3,sh),1.08,pow(vH,.75))*mix(1.,.8+.4*hr,mix(.22,1.,sh)*(1.-.85*px))*mix(.86+.2*tuft,.66+.55*tuft,lg);
+        diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(1.12,1.02,.86),step(.8,hr)*.6*sh);${DUST}`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-        normal=normalize(normal+(vec3(h31(ce+3.),h31(ce+5.),h31(ce+7.))-.5)*.5*mix(.35,1.,sh));`)
+        normal=normalize(normal+(vec3(h31(ce+3.),h31(ce+5.),h31(ce+7.))-.5)*.5*mix(.18,1.,sh)*(1.-.8*px)); normal=normalize(normal+normalize(vT)*(vn(qs/uC*.3)-.5)*.5*(1.-.7*px)+normalize(vT)*(wv-.5)*.6);`)
       .replace('#include <lights_fragment_end>', lite ? SHEEN_LITE : SHEEN);
   };
   return m;
@@ -113,13 +115,13 @@ function strands(geo, L, count, S, lite) {
   const free = function () { this.array = null; }; for (const k in G.attributes) G.attributes[k].onUpload(free);              // после загрузки в видеопамять копия не нужна
   const m = hairMaterial(lite, { roughness: .8, side: THREE.DoubleSide });
   m.onBeforeCompile = s => {
-    Object.assign(s.uniforms, { uAmb: amb, uL: { value: L }, uW: { value: Math.max(L * .016, S * .00042) } });
+    Object.assign(s.uniforms, { uAmb: sky, uL: { value: L }, uW: { value: Math.max(L * .016, S * .00042) } });
     s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\nattribute vec4 _fur; attribute vec3 aS; uniform float uL,uW; varying vec3 vT; varying float vH,hR;${HAIR}`)
       .replace('#include <begin_vertex>', `vec3 nn=normalize(normal), d, e2; float hs=aS.x*(1.02+.32*aS.z); vec3 transformed=position+hairOff(position,nn,_fur,uL,hs,d);
         vec3 nx=position+hairOff(position,nn,_fur,uL,hs+.06,e2); vT=normalize(nx-transformed+1e-6); float sw=(aS.z-.5)*aS.x*aS.x*.3; transformed+=cross(nn,d)*sw*_fur.w*uL; vH=min(1.,.25+aS.x); hR=aS.z; ${SKIN_T}`)
       .replace('#include <project_vertex>', `vec4 mvPosition=modelViewMatrix*vec4(transformed,1.); { vec3 sd=normalize(cross(vT,mvPosition.xyz)); mvPosition.xyz+=sd*aS.y*max(uW,-mvPosition.z*.00028)*(1.-aS.x*.88); } gl_Position=projectionMatrix*mvPosition;`);
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nuniform float uAmb; varying vec3 vT; varying float vH,hR;${NOISE}`)
-      .replace('#include <color_fragment>', `#include <color_fragment>\n float hr=hR; diffuseColor.rgb*=mix(.4,1.1,vH)*(.68+.55*hr); if(hr>.82) diffuseColor.rgb*=vec3(1.25,1.12,.92);`)
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nuniform vec3 uAmb[4]; varying vec3 vT; varying float vH,hR;${NOISE}`)
+      .replace('#include <color_fragment>', `#include <color_fragment>\n float hr=hR, gl=1.; diffuseColor.rgb*=mix(.4,1.1,vH)*(.68+.55*hr); if(hr>.82) diffuseColor.rgb*=vec3(1.25,1.12,.92);`)
       .replace('#include <normal_fragment_begin>', `vec3 normal=normalize(vNormal); vec3 nonPerturbedNormal=normal; float faceDirection=1.;`)
       .replace('#include <lights_fragment_end>', lite ? SHEEN_LITE : SHEEN);
   };
@@ -157,7 +159,7 @@ export async function makeAnimal(id, { fur = true, shells = 26, hairs = 16000, l
     if (part === 'body' && L && geo.attributes._fur) {
       const N = L > .2 ? Math.round(shells * 1.4) : shells, ig = new THREE.InstancedBufferGeometry(); ig.index = furry(geo); for (const k in geo.attributes) ig.setAttribute(k, geo.attributes[k]);
       ig.setAttribute('aShell', new THREE.InstancedBufferAttribute(new Float32Array(N), 1)); ig.boundingSphere = geo.boundingSphere; setShells(ig, N);
-      const f = add(ig, furMaterial(L, THREE.MathUtils.clamp(L * .085, S * .0011, S * .0032) * (lite ? 1.25 : 1), lite), 'fur'); f.receiveShadow = true; f.renderOrder = -1; f.visible = fur;
+      const f = add(ig, furMaterial(L, THREE.MathUtils.clamp(L * .085, S * .0011, S * .0032) * (lite ? 1.25 : 1), lite, S), 'fur'); f.receiveShadow = true; f.renderOrder = -1; f.visible = fur;
       if (hairs && L > .028) { const [hg, hm] = strands(geo, L, Math.round(hairs * (L > .1 ? 1.7 : 1)), S, lite); const h = add(hg, hm, 'hair'); h.receiveShadow = true; h.renderOrder = -2; h.visible = fur; }
     }
   }
@@ -171,59 +173,13 @@ function furry(geo) {
 }
 function setShells(g, n) { const a = g.attributes.aShell; for (let i = 0; i < n; i++) a.array[i] = (n - i) / n;   /* снаружи внутрь: закрытые волоски отсекаются по глубине */ a.needsUpdate = true; g.instanceCount = n; }
 
-// Степь: бесконечная земля, трава и небо. Под шагающим зверем всё едет назад.
-const uni = { uScroll: { value: 0 }, uTime: { value: 0 }, uR: { value: 8 }, uFade: { value: 1 } };
-function groundMat() {
-  const m = new THREE.MeshStandardMaterial({ roughness: 1 });
-  m.onBeforeCompile = s => {
-    Object.assign(s.uniforms, uni); s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vG;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvG=(modelMatrix*vec4(position,1.)).xyz;');
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vG; uniform float uScroll;${NOISE}`).replace('#include <color_fragment>', `#include <color_fragment>
-      vec3 g=vec3(vG.x+uScroll,0.,vG.z); float a=vn(g*.7),b=vn(g*3.1+4.),c=vn(g*17.),e=vn(g*61.); float far=clamp(length(fwidth(vG))*9.,0.,1.);
-      diffuseColor.rgb*=.62+.34*a+.26*b+mix(.24*c+.2*e,.22,far); diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(.82,.95,.62),smoothstep(.45,.8,a)*.7);`);
-  }; return m;
-}
-function grass(n) {
-  const G = new THREE.InstancedBufferGeometry(), p = [], ix = []; for (let b = 0; b < 5; b++) { const a = b * 2.4, k = p.length / 3; for (const [x, y] of [[-1, 0], [1, 0], [-.6, .55], [.6, .55], [0, 1]]) p.push(x, y, a); ix.push(k, k + 1, k + 2, k + 1, k + 3, k + 2, k + 2, k + 3, k + 4); }
-  G.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); G.setAttribute('normal', new THREE.Float32BufferAttribute(p.map((_, i) => i % 3 === 1 ? 1 : 0), 3)); G.setIndex(ix);
-  const I = new Float32Array(n * 4); for (let i = 0; i < n; i++) { const r = Math.sqrt(Math.random()), a = Math.random() * 6.283; I.set([Math.random() * 2 - 1, r * Math.sin(a), Math.random(), Math.random()], i * 4); } G.setAttribute('aI', new THREE.InstancedBufferAttribute(I, 4)); G.instanceCount = n;
-  const m = new THREE.MeshStandardMaterial({ roughness: .9, side: THREE.DoubleSide });
-  m.onBeforeCompile = s => {
-    Object.assign(s.uniforms, uni); s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\nattribute vec4 aI; uniform float uScroll,uTime,uR; varying float vY,vK;${NOISE}`)
-      .replace('#include <begin_vertex>', `float gx=mod(aI.x*uR-uScroll+uR,2.*uR)-uR, gz=aI.y*uR; vec3 wq=vec3(gx+uScroll,0.,gz); float den=vn(wq*.9), rr=length(vec2(gx,gz))/uR;
-        float ht=(.05+.13*aI.z*aI.z)*(.35+1.3*den)*(1.-smoothstep(.7,1.,rr))*(.75+uR*.035); float an=position.z+aI.w*6.28; vec2 dr=vec2(cos(an),sin(an));
-        float ln=position.y*position.y*(.45+.4*aI.w); vec3 transformed=vec3(gx,0.,gz)+vec3(dr.x*ln,position.y,dr.y*ln)*ht+vec3(-dr.y,0.,dr.x)*position.x*(.0028+uR*.00035);
-        transformed.x+=sin(uTime*1.7+gx*1.3+gz*.8)*.12*ht*position.y*position.y; vY=position.y; vK=aI.w;`);
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vY,vK;').replace('#include <color_fragment>', '#include <color_fragment>\n diffuseColor.rgb*=mix(vec3(.5,.5,.42),vec3(1.25,1.15,.85),vY)*(.75+.5*vK); diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(.7,.95,.55),step(.6,vK));')
-      .replace('#include <normal_fragment_begin>', 'vec3 normal=normalize(vNormal); vec3 nonPerturbedNormal=normal; float faceDirection=1.;');
-  };
-  const g = new THREE.Mesh(G, m); g.frustumCulled = false; g.receiveShadow = true; return g;
-}
-function skyDome() {
-  const m = new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, fog: false, uniforms: { a: { value: new THREE.Color() }, b: { value: new THREE.Color() }, uTime: uni.uTime }, vertexShader: 'varying vec3 d; void main(){ d=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }',
-    fragmentShader: `varying vec3 d; uniform vec3 a,b; uniform float uTime;${NOISE}
-      void main(){ vec3 n=normalize(d); float h=max(n.y,0.); vec3 c=mix(a,b,pow(clamp(h*1.7,0.,1.),.62)); vec2 p=n.xz/(h+.22)*1.4+uTime*.006; float f=vn(vec3(p,1.))*.5+vn(vec3(p*2.3,3.))*.3+vn(vec3(p*5.,5.))*.2; c=mix(c,mix(a,vec3(1.),.45),smoothstep(.48,.85,f)*.6*smoothstep(.02,.2,h)); gl_FragColor=vec4(c,1.);
-      #include <tonemapping_fragment>
-      #include <colorspace_fragment>
-      }` }); const s = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 20), m); s.frustumCulled = false; s.renderOrder = 5; return s;
-}
-const AMB = .3, LIGHT = {
-  day: { sky: '#d3dcda', top: '#7fa3bd', ground: '#75653f', grass: '#a08c4c', sun: '#fff0d8', si: 2.7, env: .42, dir: [.55, 1, .75], hemi: .5 },
-  dusk: { sky: '#8a6a5c', top: '#232c40', ground: '#51432f', grass: '#75653f', sun: '#ff9d5c', si: 3.6, env: .22, dir: [-.9, .42, .55], hemi: .35 },
-};
-
 export class Viewer {
   constructor(el, { transparent = false, controls = true } = {}) {
     this.el = el; const r = this.r = new THREE.WebGLRenderer({ antialias: true, alpha: transparent, preserveDrawingBuffer: transparent, powerPreference: 'high-performance' });
-    r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.08; r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFShadowMap;
+    r.toneMapping = THREE.CustomToneMapping; r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFShadowMap;
     el.append(r.domElement); this.scene = new THREE.Scene(); this.cam = new THREE.PerspectiveCamera(28, 1, .05, 200);
-    const pm = new THREE.PMREMGenerator(r); this.scene.environment = pm.fromScene(new RoomEnvironment(), .04).texture; pm.dispose();
-    this.sun = new THREE.DirectionalLight(); this.sun.castShadow = true; this.lite = LITE; this.sun.shadow.mapSize.setScalar(LITE ? 1024 : 2048); this.sun.shadow.radius = 5; this.sun.shadow.normalBias = .03;
-    this.hemi = new THREE.HemisphereLight('#dfeaf0', '#6b5d45', .5); this.scene.add(this.sun, this.sun.target, this.hemi); this.transparent = transparent;
-    this.dirty = true; this.parts = {}; this.spots = [];
-    if (!transparent) {
-      this.floor = new THREE.Mesh(new THREE.CircleGeometry(1, 72).rotateX(-Math.PI / 2), groundMat()); this.floor.receiveShadow = true; this.grass = grass(LITE ? 6000 : 17000); this.sky = skyDome(); this.scene.add(this.floor, this.grass, this.sky); this.scene.fog = new THREE.Fog('#fff', 1, 10);
-    }
-    this.setLight('day');
+    this.lite = LITE; const p = this.place = new Place(r, this.scene, { bare: transparent, lite: LITE }); this.sun = p.sun; this.sun.castShadow = true; this.sun.shadow.mapSize.setScalar(LITE ? 1024 : 2048); this.sun.shadow.radius = 5; this.sun.shadow.normalBias = .03;
+    this.transparent = transparent; this.dirty = true; this.parts = {}; this.spots = []; this.light = 'day';
     if (controls) {
       const c = this.ctl = new OrbitControls(this.cam, r.domElement); c.enableDamping = true; c.maxPolarAngle = Math.PI * .53; c.enablePan = false; c.autoRotateSpeed = .8;
       c.addEventListener('change', () => { this.dirty = true; }); c.addEventListener('start', () => { c.autoRotate = false; this.moved = this.held = true; this.fly = null; this.onStop?.(); }); c.addEventListener('end', () => { this.held = false; this.touch = performance.now(); });
@@ -270,24 +226,21 @@ export class Viewer {
   }
   setWalk(v) { if (this.motion) this.motion.wantWalk = +v; } setBreath(v) { if (this.motion) this.motion.wantBreath = +v; }
   pose(ph, walk = 1) { const m = this.motion; m.walk = walk; m.ph = ph; m.breath = 0; m.pose(); this.main.updateMatrixWorld(true); this.dirty = true; }
-  setLight(k) {
-    const l = LIGHT[k]; this.light = k; this.sun.color.set(l.sun); this.sun.intensity = l.si; this.scene.environmentIntensity = l.env; this.hemi.intensity = l.hemi;
-    if (!this.transparent) { this.scene.fog.color.set(l.sky); this.sky.material.uniforms.a.value.set(l.sky); this.sky.material.uniforms.b.value.set(l.top); this.floor.material.color.set(l.ground); this.grass.material.color.set(l.grass); } amb.value = k === 'day' ? AMB : AMB * .55; this.placeSun(); this.dirty = true;
-  }
+  async setLight(k) { this.light = k; await this.place.use(k === 'day' ? this.home : 'sunset'); if (this.dead) return; this.placeSun(); this.dirty = true; }
   placeSun() {
-    const S = this.S || 4, d = new THREE.Vector3(...LIGHT[this.light].dir).normalize(); this.sun.target.position.set(0, S * .25, 0); this.sun.position.copy(d.multiplyScalar(S * 2)).add(this.sun.target.position);
-    const c = this.sun.shadow.camera; c.left = c.bottom = -S; c.right = c.top = S; c.near = .1; c.far = S * 5; c.updateProjectionMatrix(); if (this.floor) { this.floor.scale.setScalar(S * 14); this.sky.scale.setScalar(S * 16); uni.uR.value = S * 1.7; this.scene.fog.near = S * 2.6; this.scene.fog.far = S * 10; }
+    const S = this.S || 4, d = this.place.dir.clone(); this.sun.target.position.set(0, S * .25, 0); this.sun.position.copy(d.multiplyScalar(S * 2)).add(this.sun.target.position); this.place.fit(S, this.box);
+    const c = this.sun.shadow.camera; c.left = c.bottom = -S; c.right = c.top = S; c.near = .1; c.far = S * 5; c.updateProjectionMatrix();
   }
   resize() { const w = this.el.clientWidth || 1, h = this.el.clientHeight || 1; this.pr ??= Math.min(devicePixelRatio, 2); this.r.setPixelRatio(this.pr); this.r.setSize(w, h); this.cam.aspect = w / h; this.cam.updateProjectionMatrix(); const as = w / h; if (this.S && (!this.moved || Math.abs(as / this.as - 1) > .35)) this.face ? this.setFace(true, true) : this.frame(); this.as = as; this.dirty = true; }
   render() { if (this.lite) { const b = this.motion?.busy; this.r.shadowMap.needsUpdate = !b || (this.k = (this.k || 0) + 1) % (this.motion.walk > 0 ? 2 : 5) === 1; } this.r.render(this.scene, this.cam); this.onRender?.(); }
   async show(id) {
-    const a = await makeAnimal(id, LITE ? { shells: 15, hairs: 6500, lite: true } : {}); if (this.dead) return;
+    this.home = this.transparent ? 'steppe' : PLACE[id] || 'steppe'; const [a] = await Promise.all([makeAnimal(id, { ...(LITE ? { shells: 15, hairs: 6500, lite: true } : {}), ...this.opt }), this.place.use(this.home)]); if (this.dead) return;
     const box = new THREE.Box3(); a.traverse(o => { if (o.isMesh && /body|hard|plain/.test(o.name)) box.union(o.geometry.boundingBox); }); const c = box.getCenter(new THREE.Vector3()); a.position.set(-c.x, 0, 0); this.scene.add(a); this.parts.animal = a; this.main = a; this.motion = a.userData.motion; this.motion?.pose();
     this.box = box.clone().translate(a.position); const s = this.box.getSize(new THREE.Vector3()); this.S = Math.max(s.x, s.y); this.H = s.y; this.placeSun(); this.frame();
   }
   frame(az = this.cam.aspect < .8 ? .85 : .62, el = .13) {
     const s = this.box.getSize(new THREE.Vector3()); const t = new THREE.Vector3(0, s.y * .47, 0); const f = Math.tan(this.cam.fov * Math.PI / 360);
-    const w = s.x * Math.cos(az) + s.z * Math.sin(az); const d = Math.max(s.y / 2 / f, w / 2 / f / this.cam.aspect) * 1.18 + s.z / 2 + s.x * .22;
+    const w = s.x * Math.cos(az) + s.z * Math.sin(az); const d = Math.max(s.y / 2 / f, w / 2 / f / this.cam.aspect) * (this.cam.aspect < .8 ? 1.03 : 1.12) + s.z / 2 + s.x * .22;
     this.ctl && (this.ctl.maxPolarAngle = Math.PI * .505); this.cam.position.set(Math.sin(az) * Math.cos(el) * d, t.y + Math.sin(el) * d, Math.cos(az) * Math.cos(el) * d); this.cam.near = d / 50; this.cam.far = d * 2.5 + this.S * 34; this.cam.updateProjectionMatrix();
     if (this.ctl) { this.ctl.target.copy(t); this.ctl.minDistance = d * .22; this.ctl.maxDistance = d * 2.2; this.ctl.update(); } else this.cam.lookAt(t); this.dirty = true;
   }
@@ -309,6 +262,7 @@ export class Viewer {
       b = new THREE.Box3().setFromObject(w); const c = b.getCenter(new THREE.Vector3()); w.position.set(-c.x, -b.min.y, -c.z); w.traverse(m => { if (m.isMesh) { if (!m.material.map) m.material.color.set('#c9b68e'); m.castShadow = m.receiveShadow = true; } }); this.parts.scan = w; this.scene.add(w);
     }
     if (this.parts.scan) this.parts.scan.visible = v; this.main.visible = !v; this.dirty = true;
+    if (this.parts.scan) { this.box0 ??= this.box; this.box = v ? this.box0.clone().union(new THREE.Box3().setFromObject(this.parts.scan)) : this.box0; if (!this.moved && !this.face) this.frame(); }      // скан бывает выше живого зверя
   }
   // точка анатомии (x, y) в координатах модели -> ближайшая вершина на видимом боку; дальше она движется вместе с телом
   anchor([x, y]) {
@@ -318,5 +272,5 @@ export class Viewer {
   }
   at({ m, i }) { const p = m.getVertexPosition(i, new THREE.Vector3()).applyMatrix4(m.matrixWorld); p.z += (this.main.userData.furLength || 0) * .4; return p; }
   project(a) { const v = this.at(a).project(this.cam); return { x: (v.x + 1) / 2 * this.el.clientWidth, y: (1 - v.y) / 2 * this.el.clientHeight }; }
-  dispose() { this.dead = true; this.r.setAnimationLoop(null); this.ro.disconnect(); this.io.disconnect(); this.ctl?.dispose(); this.r.dispose(); this.r.forceContextLoss(); this.r.domElement.remove(); }
+  dispose() { this.dead = true; this.r.setAnimationLoop(null); this.ro.disconnect(); this.io.disconnect(); this.ctl?.dispose(); this.place.dispose(); this.r.dispose(); this.r.forceContextLoss(); this.r.domElement.remove(); }
 }
